@@ -1,0 +1,66 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                  String   @id @default(cuid())
+  email               String   @unique
+  name                String?
+  googleAccessToken   String?
+  googleRefreshToken  String?
+  googleTokenExpiry   DateTime?
+  clientGeminiApiKey  String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+model Workbook {
+  id            String        @id @default(cuid())
+  ownerEmail    String
+  fileName      String
+  googleFileId  String?
+  activeTabId   String?
+  shareConfig   String        @default("{}") // JSON: { owner, people, generalAccess, linkRole }
+  lastSavedAt   DateTime      @default(now())
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  tabs          SheetTab[]
+  auditEntries  AuditEntry[]
+
+  @@index([ownerEmail])
+  @@unique([ownerEmail, googleFileId])
+}
+
+model SheetTab {
+  id              String   @id @default(cuid())
+  workbookId      String
+  workbook        Workbook @relation(fields: [workbookId], references: [id], onDelete: Cascade)
+  name            String
+  orderIndex      Int      @default(0)
+  mode            String   @default("generic") // spares | stock | reference | generic
+  anchorDateCol   String?
+  columnsJson     String   // JSON array of ColumnDef
+  rowsJson        String   // JSON array of row objects
+  operationsJson  String   @default("[]")
+  suggestionsJson String   @default("[]")
+  stylesJson      String   @default("{}") // JSON { cellStyles, colHeaderStyles }
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model AuditEntry {
+  id          String   @id @default(cuid())
+  workbookId  String
+  workbook    Workbook @relation(fields: [workbookId], references: [id], onDelete: Cascade)
+  sheetName   String
+  actor       String   @default("Owner / Manager")
+  source      String   @default("grid") // grid | chat | sync | rollover | filter-merge
+  summary     String
+  diffJson    String   @default("{}")
+  createdAt   DateTime @default(now())
+}

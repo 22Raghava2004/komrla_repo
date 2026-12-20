@@ -1,0 +1,142 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+.theme-day {
+  --background: #f1f5f9;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --border: #cbd5e1;
+  --muted-foreground: #475569;
+  --primary: #0f766e;
+  --primary-foreground: #ffffff;
+  --accent: #0ea5e9;
+  --warn: #b45309;
+  --error: #dc2626;
+  --ok: #15803d;
+  --success: #16a34a;
+  --link: #0284c7;
+  --chart-1: #0d9488;
+  --chart-2: #0284c7;
+  --chart-3: #d97706;
+  --chart-4: #7c3aed;
+  --row-alt: #f8fafc;
+  --cell-focus: rgba(15, 118, 110, 0.14);
+  --hl-warn: rgba(217, 119, 6, 0.16);
+  --hl-err: rgba(220, 38, 38, 0.16);
+}
+
+.theme-night {
+  --background: #0f172a;
+  --foreground: #f1f5f9;
+  --card: #1e293b;
+  --border: #334155;
+  --muted-foreground: #94a3b8;
+  --primary: #14b8a6;
+  --primary-foreground: #042f2e;
+  --accent: #38bdf8;
+  --warn: #fbbf24;
+  --error: #f87171;
+  --ok: #4ade80;
+  --success: #22c55e;
+  --link: #38bdf8;
+  --chart-1: #14b8a6;
+  --chart-2: #38bdf8;
+  --chart-3: #f59e0b;
+  --chart-4: #a78bfa;
+  --row-alt: rgba(255, 255, 255, 0.025);
+  --cell-focus: rgba(20, 184, 166, 0.2);
+  --hl-warn: rgba(245, 158, 11, 0.22);
+  --hl-err: rgba(239, 68, 68, 0.24);
+}
+
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.cell-selected {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  background-color: var(--cell-focus) !important;
+}
+
+.col-header-selected {
+  background-color: var(--cell-focus) !important;
+  border-bottom: 2px solid var(--primary) !important;
+}
+
+.drop-zone-active {
+  border-color: var(--primary) !important;
+  background-color: var(--cell-focus) !important;
+}
+
+.col-critical-header {
+  background-color: rgba(220, 38, 38, 0.16) !important;
+  color: var(--error) !important;
+  border-bottom: 2px solid var(--error) !important;
+}
+
+.col-critical-cell {
+  background-color: rgba(220, 38, 38, 0.06);
+}
+
+.cell-critical-hit {
+  background-color: rgba(220, 38, 38, 0.2) !important;
+  color: var(--error) !important;
+  font-weight: 700 !important;
+}
+
+.row-critical-hit {
+  background-color: rgba(220, 38, 38, 0.07) !important;
+}
+
+.row-marked-hit {
+  background-color: var(--cell-focus) !important;
+}
+
+@keyframes pulseRowFlash {
+  0% {
+    box-shadow: inset 0 0 0 2px var(--primary);
+    background-color: var(--cell-focus);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+
+.row-jump-flash {
+  animation: pulseRowFlash 1.4s ease-out;
+}
+
+@media print {
+  body.print-sheet header,
+  body.print-sheet footer,
+  body.print-sheet #report-pane,
+  body.print-sheet #split-resizer,
+  body.print-sheet .no-print {
+    display: none !important;
+  }
+  body.print-sheet #sheet-pane {
+    flex: 1 1 100% !important;
+    width: 100% !important;
+    border: none !important;
+  }
+  body.print-sheet #grid-scroll-box {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  body.print-report header,
+  body.print-report footer,
+  body.print-report #sheet-pane,
+  body.print-report #split-resizer,
+  body.print-report .no-print {
+    display: none !important;
+  }
+  body.print-report #report-pane {
+    width: 100% !important;
+    display: block !important;
+  }
+}
