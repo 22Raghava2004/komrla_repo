@@ -902,27 +902,6 @@ export function LiveOpsApp() {
               <span className="px-2 py-0.5 rounded-full liquid-pill text-[10px] uppercase font-semibold tracking-wide text-[var(--muted-foreground)]">
                 {currentRole}
               </span>
-              <span className="text-[var(--muted-foreground)]">/</span>
-
-              {/* Inline Sheet Tabs right inside M4 Header */}
-              <div className="flex flex-wrap items-center gap-1">
-                {activeWb.tabs.map((t) => {
-                  const active = t.id === activeTab.id;
-                  return (
-                    <button
-                      key={t.id}
-                      onClick={() => selectSheetTab(activeWb.id, t.id)}
-                      className={`px-3 py-1 rounded-full text-xs cursor-pointer transition ${
-                        active
-                          ? "bg-slate-950 text-white font-semibold"
-                          : "liquid-pill text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-                      }`}
-                    >
-                      {t.name}
-                    </button>
-                  );
-                })}
-              </div>
 
               <button
                 onClick={() => setDriveModalOpen(true)}
@@ -1343,7 +1322,7 @@ export function LiveOpsApp() {
                 <button
                   key={t.id}
                   onClick={() => selectSheetTab(activeWb.id, t.id)}
-                  className={`px-2.5 py-1 rounded-md border text-xs font-medium cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? "border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] font-semibold"
                       : "border-transparent text-[var(--muted-foreground)] hover:bg-[var(--card)]"
