@@ -380,31 +380,30 @@ export function LiveOpsApp() {
     );
   }
 
+  const googleGIcon = (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+      <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+    </svg>
+  );
+
   const googleLoginButton = statusMeta.googleOAuthConfigured ? (
     <a
       href="/api/auth/google"
-      className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold text-sm inline-flex items-center justify-center gap-2.5 hover:opacity-90 shadow-sm"
+      className="cta-dark px-6 py-3.5 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2.5 shrink-0"
     >
-      <svg className="w-4 h-4 bg-white rounded-full p-0.5 shrink-0" viewBox="0 0 24 24">
-        <path fill="#4285F4" d="M23.7 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.6c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.6-5.2 3.6-8.8z" />
-        <path fill="#34A833" d="M12 24c3.3 0 6.1-1.1 8.1-3l-3.9-3c-1.1.7-2.5 1.2-4.2 1.2-3.2 0-6-2.2-7-5.1H1v3.1C3 21.3 7.2 24 12 24z" />
-        <path fill="#FBBC05" d="M5 14.1c-.2-.7-.4-1.4-.4-2.1s.1-1.4.4-2.1V6.8H1C.4 8.4 0 10.1 0 12s.4 3.6 1 5.2l4-3.1z" />
-        <path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.7 1.8l3.5-3.5C18.1 1.2 15.3 0 12 0 7.2 0 3 2.7 1 6.8l4 3.1c1-2.9 3.8-5.1 7-5.1z" />
-      </svg>
-      <span>Sign in with Google</span>
+      {googleGIcon}
+      <span>Continue with Google</span>
     </a>
   ) : (
     <button
       onClick={() => setDriveModalOpen(true)}
-      className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold text-sm inline-flex items-center justify-center gap-2.5 hover:opacity-90 cursor-pointer shadow-sm"
+      className="cta-dark px-6 py-3.5 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2.5 shrink-0 cursor-pointer"
     >
-      <svg className="w-4 h-4 bg-white rounded-full p-0.5 shrink-0" viewBox="0 0 24 24">
-        <path fill="#4285F4" d="M23.7 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.6c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.6-5.2 3.6-8.8z" />
-        <path fill="#34A833" d="M12 24c3.3 0 6.1-1.1 8.1-3l-3.9-3c-1.1.7-2.5 1.2-4.2 1.2-3.2 0-6-2.2-7-5.1H1v3.1C3 21.3 7.2 24 12 24z" />
-        <path fill="#FBBC05" d="M5 14.1c-.2-.7-.4-1.4-.4-2.1s.1-1.4.4-2.1V6.8H1C.4 8.4 0 10.1 0 12s.4 3.6 1 5.2l4-3.1z" />
-        <path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.7 1.8l3.5-3.5C18.1 1.2 15.3 0 12 0 7.2 0 3 2.7 1 6.8l4 3.1c1-2.9 3.8-5.1 7-5.1z" />
-      </svg>
-      <span>Sign in with Google</span>
+      {googleGIcon}
+      <span>Continue with Google</span>
     </button>
   );
 
@@ -479,50 +478,90 @@ export function LiveOpsApp() {
   const allowShareGuest = Boolean(shareWbId && activeWb && activeWb.id === shareWbId);
   const showEntryGate = !activeWb || !activeTab || (!statusMeta.signedIn && !guestMode && !allowShareGuest);
 
-  // Full Post-Login Google Drive Folder Hub (always shown right after signing in, when no sheet is open, or via "📁 Folders")
+  // Post-Login Google Drive Hub (#4 Split Action + Diagonal Silk Ribbon)
   if (statusMeta.signedIn && (showFolderHub || showEntryGate)) {
     return (
-      <div className="min-h-screen flex flex-col justify-between max-w-5xl mx-auto p-4 sm:p-6 space-y-5">
-        <header className="bg-[var(--card)] border border-[var(--border)] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center font-bold text-sm">
-              K
-            </div>
-            <div>
-              <h1 className="font-semibold text-base tracking-tight">Komarla LiveOps • Drive Folders</h1>
-              <p className="text-xs text-[var(--muted-foreground)]">
-                Choose a Drive folder to open a sheet, create a new folder/sheet, or import Excel directly into it.
-              </p>
-            </div>
-          </div>
+      <div className="min-h-screen relative flex flex-col overflow-hidden">
+        {/* Sweeping Diagonal Silk Ribbon Background */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden select-none">
+          <div className="absolute inset-0 bg-[var(--background)]" />
+          <svg
+            className="liquid-anim absolute inset-0 w-full h-full"
+            viewBox="0 0 1440 820"
+            preserveAspectRatio="none"
+            fill="none"
+          >
+            <defs>
+              <linearGradient id="hubRib" x1="0" y1="680" x2="1440" y2="210" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#5eead4" stopOpacity="0.4" />
+                <stop offset="38%" stopColor="#38bdf8" stopOpacity="0.34" />
+                <stop offset="72%" stopColor="#fdba74" stopOpacity="0.34" />
+                <stop offset="100%" stopColor="#c4b5fd" stopOpacity="0.4" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M-80 650 C 260 500, 560 720, 920 490 C 1180 320, 1340 410, 1540 240 L 1540 420 C 1290 590, 1080 510, 820 670 C 480 860, 210 620, -80 760 Z"
+              fill="url(#hubRib)"
+            />
+            <path
+              d="M-80 650 C 260 500, 560 720, 920 490 C 1180 320, 1340 410, 1540 240"
+              stroke="#ffffff"
+              strokeOpacity="0.9"
+              strokeWidth="2.2"
+            />
+          </svg>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            {activeWb && activeTab && (
+        <div className="relative z-10 flex-1 max-w-5xl w-full mx-auto px-5 py-6 flex flex-col justify-between space-y-5">
+          <header className="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 font-bold">
+              <span className="w-7 h-7 rounded-lg bg-slate-950 text-white inline-flex items-center justify-center font-bold text-xs tracking-tight shrink-0">
+                K
+              </span>
+              <span className="text-sm font-bold tracking-tight">Komarla LiveOps</span>
+              {statusMeta.googleEmail && (
+                <span className="text-[var(--muted-foreground)] font-normal">
+                  • {statusMeta.googleEmail}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {activeWb && activeTab && (
+                <button
+                  onClick={() => setShowFolderHub(false)}
+                  className="liquid-pill px-3.5 py-1.5 rounded-full font-semibold cursor-pointer hover:scale-[1.01] transition"
+                >
+                  ← Back to {activeWb.fileName}
+                </button>
+              )}
               <button
-                onClick={() => setShowFolderHub(false)}
-                className="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer"
+                onClick={() => setIsNightMode((v) => !v)}
+                aria-label="Toggle Day or Night theme"
+                className="liquid-pill w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer"
+                title="Switch Day / Night"
               >
-                ← Back to {activeWb.fileName}
+                {isNightMode ? (
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="#93c5fd" stroke="#60a5fa" strokeWidth="1.8">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                  </svg>
+                ) : (
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="#f59e0b" stroke="#f59e0b" strokeWidth="2">
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+                  </svg>
+                )}
               </button>
-            )}
-            <button
-              onClick={() => setIsNightMode((v) => !v)}
-              aria-label="Toggle Day or Night theme"
-              className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] cursor-pointer"
-            >
-              {isNightMode ? "🌙 Night" : "☀️ Day"}
-            </button>
-            <button
-              onClick={handleLogout}
-              className="px-3 py-1.5 rounded-lg border border-[var(--border)] text-[var(--error)] font-medium cursor-pointer hover:bg-[var(--background)]"
-            >
-              Sign out
-            </button>
-          </div>
-        </header>
+              <button
+                onClick={handleLogout}
+                className="liquid-pill px-3.5 py-1.5 rounded-full text-[var(--error)] font-medium cursor-pointer"
+              >
+                Sign out
+              </button>
+            </div>
+          </header>
 
-        <main className="flex-1 space-y-4">
-          <section className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 shadow-sm">
+          <main className="flex-1 space-y-5">
             <DriveExplorer
               googleConnected={statusMeta.googleConnected}
               googleOAuthConfigured={statusMeta.googleOAuthConfigured}
@@ -533,203 +572,151 @@ export function LiveOpsApp() {
                 await refreshAll(wb.id);
               }}
             />
-          </section>
 
-          {workbooks.length > 0 && (
-            <section className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 shadow-sm space-y-2.5 text-xs">
-              <div className="flex items-center justify-between">
-                <h2 className="font-semibold text-sm">Recently Linked Workspace Sheets</h2>
-                <button
-                  onClick={() => {
-                    setGuestMode(true);
-                    setNewSheetModalOpen(true);
-                  }}
-                  className="text-[var(--link)] font-medium hover:underline cursor-pointer"
-                >
-                  + New Local Blank Sheet
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                {workbooks.map((wb) => (
+            {workbooks.length > 0 && (
+              <section className="liquid-card rounded-3xl p-4 sm:p-5 space-y-3 text-xs">
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
+                    Recent Linked Google Sheets
+                  </h2>
                   <button
-                    key={wb.id}
                     onClick={() => {
-                      setActiveWbId(wb.id);
-                      setShowFolderHub(false);
                       setGuestMode(true);
+                      setNewSheetModalOpen(true);
                     }}
-                    className="text-left p-3 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] cursor-pointer flex items-center justify-between gap-2"
+                    className="text-[var(--link)] font-semibold hover:underline cursor-pointer"
                   >
-                    <div className="min-w-0">
-                      <div className="font-semibold truncate">{wb.fileName}</div>
-                      <div className="text-[11px] text-[var(--muted-foreground)] truncate">
-                        {wb.tabs.map((t) => t.name).join(" • ")}
-                      </div>
-                    </div>
-                    <span className="text-[var(--link)] font-medium shrink-0">Open →</span>
+                    + New Local Sheet
                   </button>
-                ))}
-              </div>
-            </section>
-          )}
-        </main>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {workbooks.map((wb) => (
+                    <button
+                      key={wb.id}
+                      onClick={() => {
+                        setActiveWbId(wb.id);
+                        setShowFolderHub(false);
+                        setGuestMode(true);
+                      }}
+                      className="liquid-pill text-left px-4 py-3 rounded-2xl hover:scale-[1.01] transition cursor-pointer flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold truncate text-[var(--foreground)]">{wb.fileName}</div>
+                        <div className="text-[11px] text-[var(--muted-foreground)] truncate">
+                          {wb.tabs.map((t) => t.name).join(" • ")}
+                        </div>
+                      </div>
+                      <span className="text-[var(--link)] font-semibold shrink-0">Open →</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+          </main>
 
-        <footer className="pt-2 border-t border-[var(--border)] flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
-          <span>Signed in as {statusMeta.googleEmail}</span>
-          <div className="flex items-center gap-3">
-            <a href="/privacy" className="hover:underline text-[var(--link)]">Privacy Policy</a>
-            <a href="/terms" className="hover:underline text-[var(--link)]">Terms of Service</a>
-          </div>
-        </footer>
+          <footer className="pt-2 flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+            <span>Signed in as {statusMeta.googleEmail}</span>
+            <div className="flex items-center gap-3">
+              <a href="/privacy" className="hover:text-[var(--foreground)]">Privacy Policy</a>
+              <a href="/terms" className="hover:text-[var(--foreground)]">Terms of Service</a>
+            </div>
+          </footer>
+        </div>
 
         {sharedModals}
       </div>
     );
   }
 
+  // Locked Login Screen: Capsule Dock + Concentric Liquid Ripples
   if (showEntryGate) {
     return (
-      <div className="min-h-screen flex flex-col justify-between max-w-4xl mx-auto p-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center font-bold text-base shadow-sm">
-              K
-            </div>
-            <div>
-              <h1 className="font-semibold text-base tracking-tight">Komarla LiveOps</h1>
-              <p className="text-xs text-[var(--muted-foreground)]">
-                Lightweight Google Sheets Analytics &amp; Drag-and-Drop Report Studio
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={() => setIsNightMode((v) => !v)}
-            aria-label="Toggle Day or Night theme"
-            className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs cursor-pointer"
+      <div className="min-h-screen relative flex flex-col overflow-hidden">
+        {/* Concentric Liquid Glass Ripples Background */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden select-none">
+          <div className="absolute inset-0 bg-gradient-to-b from-[#fafcff] via-[#f4f8fc] to-[#eef5fb]" />
+          <svg
+            className="liquid-anim absolute inset-0 w-full h-full"
+            viewBox="0 0 1440 820"
+            preserveAspectRatio="xMidYMid slice"
+            fill="none"
           >
-            {isNightMode ? "🌙 Night" : "☀️ Day"}
-          </button>
+            <defs>
+              <linearGradient id="ringA" x1="200" y1="800" x2="1240" y2="120" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#2dd4bf" stopOpacity="0.38" />
+                <stop offset="50%" stopColor="#38bdf8" stopOpacity="0.32" />
+                <stop offset="100%" stopColor="#f472b6" stopOpacity="0.32" />
+              </linearGradient>
+            </defs>
+            <circle cx="720" cy="860" r="320" stroke="url(#ringA)" strokeWidth="48" />
+            <circle cx="720" cy="860" r="480" stroke="url(#ringA)" strokeWidth="40" strokeOpacity="0.72" />
+            <circle cx="720" cy="860" r="650" stroke="url(#ringA)" strokeWidth="34" strokeOpacity="0.5" />
+            <circle cx="720" cy="860" r="830" stroke="url(#ringA)" strokeWidth="26" strokeOpacity="0.35" />
+            <circle cx="720" cy="860" r="320" stroke="#ffffff" strokeWidth="2" strokeOpacity="0.85" />
+            <circle cx="720" cy="860" r="480" stroke="#ffffff" strokeWidth="2" strokeOpacity="0.85" />
+          </svg>
         </div>
 
-        <div className="my-auto py-10 space-y-6">
-          <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 sm:p-8 shadow-sm space-y-5">
-            <div className="space-y-2 max-w-2xl">
-              <span className="inline-block px-2.5 py-0.5 rounded-full bg-[var(--background)] border border-[var(--border)] text-[11px] font-medium text-[var(--primary)]">
-                Google Sheets–First • Isolated Drive Workspace
+        <div className="relative z-10 flex-1 flex flex-col items-center justify-center p-6 gap-7">
+          <div className="text-center space-y-2.5 max-w-lg">
+            <div className="liquid-pill inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-900">
+              <span className="w-6 h-6 rounded-lg bg-slate-950 text-white inline-flex items-center justify-center font-bold text-[11px] tracking-tight shrink-0">
+                K
               </span>
-              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                Edit in Google Sheets, drag columns here for instant reports.
-              </h2>
-              <p className="text-sm text-[var(--muted-foreground)] leading-relaxed">
-                Sign in with your Google account to browse Drive folders, auto-sync live Google Sheets,
-                drop any column into Report Studio for Total/Min/Max/Avg or Year-wise breakdowns, merge duplicate names, and spot critical low stock or high cost lines in red.
-              </p>
+              <span>Komarla LiveOps</span>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--background)] space-y-1">
-                <div className="font-semibold">📁 Drive Folder Browser</div>
-                <p className="text-[var(--muted-foreground)]">
-                  Pick your Drive folder, link a Google Sheet, and edit directly in Google Sheets with auto-sync.
-                </p>
-              </div>
-              <div className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--background)] space-y-1">
-                <div className="font-semibold">🧲 Empty Drag-Drop Studio</div>
-                <p className="text-[var(--muted-foreground)]">
-                  Drag any column header to compute Full or Year-wise Total, Min/Max Row links, Unique Items &amp; Marked Reports.
-                </p>
-              </div>
-              <div className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--background)] space-y-1">
-                <div className="font-semibold">🔴 Critical Red Alerts</div>
-                <p className="text-[var(--muted-foreground)]">
-                  Spot low closing stock or high costs highlighted in red and jump straight to flagged rows.
-                </p>
-              </div>
-            </div>
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-950">
+              Instant reports from Google Drive.
+            </h1>
           </div>
-        </div>
 
-        <footer className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 shadow-sm space-y-3">
-          {statusMeta.signedIn ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                {statusMeta.googleConnected && (
-                  <button
-                    onClick={() => setDriveModalOpen(true)}
-                    className="px-4 py-2 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer"
-                  >
-                    Connect from Google Drive
-                  </button>
-                )}
-                <button
-                  onClick={() => {
-                    setGuestMode(true);
-                    setNewSheetModalOpen(true);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer"
-                >
-                  + New Blank Sheet
-                </button>
-                <label className="px-3.5 py-2 rounded-xl border border-[var(--border)] font-medium hover:border-[var(--primary)] cursor-pointer">
-                  Import .xlsx / .csv
-                  <input
-                    type="file"
-                    accept=".xlsx,.xls,.csv,.tsv,.txt"
-                    onChange={async (e) => {
-                      setGuestMode(true);
-                      await handleFileImport(e);
-                    }}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-[var(--muted-foreground)]">{statusMeta.googleEmail}</span>
-                <button
-                  onClick={handleLogout}
-                  className="px-3 py-1.5 rounded-xl border border-[var(--border)] text-[var(--error)] font-medium cursor-pointer hover:bg-[var(--background)]"
-                >
-                  Sign out
-                </button>
-              </div>
+          <div className="liquid-card rounded-full p-2.5 pl-6 max-w-[660px] w-full flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="text-center sm:text-left">
+              <div className="text-sm font-bold text-slate-950">Connect your Google Workspace</div>
+              <div className="text-xs text-slate-600">Browse root Drive folders &amp; sync sheets live</div>
             </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                {googleLoginButton}
-                <span className="text-xs text-[var(--muted-foreground)]">
-                  Google Sign-In is required to access &amp; sync your Drive spreadsheets.
-                </span>
-              </div>
-              {!statusMeta.googleOAuthConfigured && (
-                <p className="text-xs text-[var(--muted-foreground)]">
-                  Add real <code className="px-1 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">GOOGLE_CLIENT_ID</code> &amp;{" "}
-                  <code className="px-1 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">GOOGLE_CLIENT_SECRET</code> in <code className="px-1 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">.env</code> to connect Google Drive OAuth.
-                </p>
-              )}
-            </div>
+            {googleLoginButton}
+          </div>
+
+          {!statusMeta.googleOAuthConfigured && (
+            <p className="liquid-pill px-4 py-2 rounded-full text-[11px] text-slate-600 text-center">
+              Add real <code className="font-mono font-semibold">GOOGLE_CLIENT_ID</code> &amp;{" "}
+              <code className="font-mono font-semibold">GOOGLE_CLIENT_SECRET</code> in <code className="font-mono">.env</code> to connect Google Drive OAuth.
+            </p>
           )}
 
-          <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
-            <span>Komarla LiveOps • Multi-User Operations Studio</span>
-            <div className="flex items-center gap-3">
-              <a href="/privacy" className="hover:underline text-[var(--link)]">Privacy Policy</a>
-              <a href="/terms" className="hover:underline text-[var(--link)]">Terms of Service</a>
-            </div>
+          <div className="flex items-center gap-4 text-[11px] text-slate-500">
+            <span>Read-only Drive OAuth</span>
+            <span>•</span>
+            <a href="/privacy" className="hover:text-slate-900">Privacy Policy</a>
+            <span>•</span>
+            <a href="/terms" className="hover:text-slate-900">Terms</a>
           </div>
-        </footer>
+        </div>
 
         {sharedModals}
       </div>
     );
   }
 
-  const shareIcon =
-    activeWb.shareConfig.generalAccess === "anyone"
-      ? "🌐"
-      : activeWb.shareConfig.people.length > 0
-      ? "👥"
-      : "🔒";
+  const shareIconSvg =
+    activeWb.shareConfig.generalAccess === "anyone" ? (
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M3.6 9h16.8M3.6 15h16.8M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" />
+      </svg>
+    ) : activeWb.shareConfig.people.length > 0 ? (
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+      </svg>
+    ) : (
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <rect x="3" y="11" width="18" height="11" rx="2" />
+        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+      </svg>
+    );
   const virtualItems = rowVirtualizer.getVirtualItems();
   const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
   const paddingBottom =
@@ -738,138 +725,222 @@ export function LiveOpsApp() {
       : 0;
 
   return (
-    <div className="w-full max-w-[1600px] mx-auto p-2.5 sm:p-4 space-y-2.5">
-      {/* Slim Google Sheets–First Top Bar */}
-      <header className="bg-[var(--card)] border border-[var(--border)] rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <button
-            onClick={() => setDrawerOpen(true)}
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-xs font-medium cursor-pointer hover:border-[var(--primary)]"
-          >
-            ☰ Sheets
-          </button>
-          <div className="w-7 h-7 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center font-bold text-xs">
-            K
-          </div>
-          <span className="font-semibold text-sm tracking-tight">Komarla LiveOps</span>
+    <div className="min-h-screen relative flex flex-col overflow-hidden">
+      {/* Main Page Background: Frost Aura + 28px Micro-Grid */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden select-none no-print">
+        <div className="ws-micro-grid absolute inset-0" />
+        <div
+          className="absolute -top-40 -left-32 w-[520px] h-[420px] rounded-full blur-3xl opacity-45"
+          style={{ background: "radial-gradient(circle, rgba(94,234,212,0.55), rgba(56,189,248,0.28), transparent 72%)" }}
+        />
+        <div
+          className="absolute -bottom-40 -right-24 w-[560px] h-[460px] rounded-full blur-3xl opacity-45"
+          style={{ background: "radial-gradient(circle, rgba(253,186,116,0.45), rgba(196,181,253,0.35), transparent 72%)" }}
+        />
+      </div>
 
-          {/* Linked Sheet Badge + Inline Rename */}
-          <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2.5 py-0.5 text-xs">
-            {renamingWb ? (
-              <input
-                autoFocus
-                value={wbNameDraft}
-                onChange={(e) => setWbNameDraft(e.target.value)}
-                onBlur={async () => {
-                  const clean = wbNameDraft.trim();
-                  setRenamingWb(false);
-                  if (clean && clean !== activeWb.fileName) {
-                    setWorkbooks((prev) =>
-                      prev.map((w) => (w.id === activeWb.id ? { ...w, fileName: clean } : w))
-                    );
-                    await fetch(`/api/workbooks/${activeWb.id}`, {
-                      method: "PATCH",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ action: "rename_workbook", fileName: clean }),
-                    });
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                  if (e.key === "Escape") setRenamingWb(false);
-                }}
-                className="w-44 bg-[var(--background)] border border-[var(--primary)] rounded px-1.5 py-0 text-xs font-medium focus:outline-none"
-              />
-            ) : (
-              <>
+      <div className="relative z-10 flex-1 max-w-[1680px] w-full mx-auto p-3 flex gap-3">
+        {/* M4 Slim Frosted Left Icon Rail */}
+        <aside className="w-14 shrink-0 liquid-card rounded-3xl py-4 flex flex-col items-center justify-between no-print">
+          <div className="flex flex-col items-center gap-3">
+            <button
+              onClick={() => {
+                if (statusMeta.signedIn) setShowFolderHub(true);
+                else setDriveModalOpen(true);
+              }}
+              title="Komarla LiveOps — Back to Drive Hub"
+              className="w-8 h-8 rounded-xl bg-slate-950 text-white flex items-center justify-center font-bold text-xs tracking-tight cursor-pointer hover:opacity-90"
+            >
+              K
+            </button>
+            <button
+              onClick={() => {
+                if (statusMeta.signedIn) setShowFolderHub(true);
+                else setDriveModalOpen(true);
+              }}
+              title="Drive Folders Hub"
+              className="liquid-pill w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer hover:scale-105 transition"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+              </svg>
+            </button>
+            <button
+              onClick={() => setDrawerOpen(true)}
+              title="Linked Sheets Menu"
+              className="liquid-pill w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer hover:scale-105 transition"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+            <button
+              onClick={() => {
+                if (sheetOpen && !reportOpen) setReportOpen(true);
+                setSheetOpen((v) => !v);
+              }}
+              title={sheetOpen ? "Hide Sheet Preview" : "Show Sheet Preview"}
+              className={`liquid-pill w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer hover:scale-105 transition ${
+                !sheetOpen ? "ring-2 ring-[var(--primary)]" : ""
+              }`}
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <path d="M9 4v16" />
+              </svg>
+            </button>
+          </div>
+
+          <div className="flex flex-col items-center gap-2.5">
+            <button
+              onClick={() => setShareModalOpen(true)}
+              title="Share report access"
+              className="liquid-pill w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer hover:scale-105 transition"
+            >
+              {shareIconSvg}
+            </button>
+            <button
+              onClick={() => printSection("report")}
+              title="Print Dashboard Report"
+              className="liquid-pill w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer hover:scale-105 transition"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+                <polyline points="6 9 6 2 18 2 18 9" />
+                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                <rect x="6" y="14" width="12" height="8" />
+              </svg>
+            </button>
+            <button
+              onClick={() => setIsNightMode((v) => !v)}
+              role="switch"
+              aria-checked={isNightMode}
+              title="Switch Day / Night Vision"
+              className="liquid-pill w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer hover:scale-105 transition"
+            >
+              {isNightMode ? (
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="#93c5fd" stroke="#60a5fa" strokeWidth="1.8">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                </svg>
+              ) : (
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="#f59e0b" stroke="#f59e0b" strokeWidth="2">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+                </svg>
+              )}
+            </button>
+          </div>
+        </aside>
+
+        {/* Main Edge-Split Content */}
+        <div className="flex-1 flex flex-col gap-3 min-w-0">
+          {/* Slim M4 Context Header */}
+          <header className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs no-print">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              {renamingWb ? (
+                <input
+                  autoFocus
+                  value={wbNameDraft}
+                  onChange={(e) => setWbNameDraft(e.target.value)}
+                  onBlur={async () => {
+                    const clean = wbNameDraft.trim();
+                    setRenamingWb(false);
+                    if (clean && clean !== activeWb.fileName) {
+                      setWorkbooks((prev) =>
+                        prev.map((w) => (w.id === activeWb.id ? { ...w, fileName: clean } : w))
+                      );
+                      await fetch(`/api/workbooks/${activeWb.id}`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ action: "rename_workbook", fileName: clean }),
+                      });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                    if (e.key === "Escape") setRenamingWb(false);
+                  }}
+                  className="w-48 liquid-pill rounded-full px-3 py-1 text-xs font-semibold focus:outline-none"
+                />
+              ) : (
                 <span
                   onDoubleClick={() => {
                     if (!canEditWb) return;
                     setWbNameDraft(activeWb.fileName);
                     setRenamingWb(true);
                   }}
-                  className="inline-flex items-center gap-1.5 text-[var(--success)] font-medium cursor-pointer"
+                  title={canEditWb ? "Double-click to rename" : undefined}
+                  className="inline-flex items-center gap-1.5 font-bold text-sm tracking-tight cursor-pointer"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--success)]" />
-                  {activeWb.fileName}
+                  <span>{activeWb.fileName}</span>
                 </span>
-                <span className="ml-1 px-1.5 py-0.5 rounded border border-[var(--border)] text-[10px] uppercase font-semibold tracking-wide text-[var(--muted-foreground)]">
-                  {canEditWb ? currentRole : `🔒 ${currentRole}`}
-                </span>
-              </>
-            )}
-          </div>
-
-          {activeWb.googleFileId && (
-            <>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border)] text-[11px] text-[var(--ok)] font-medium">
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)] animate-pulse" />
-                {syncNotice || "Auto-Sync Live"}
-              </span>
-              <a
-                href={`https://docs.google.com/spreadsheets/d/${activeWb.googleFileId}/edit`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs font-medium text-[var(--link)] hover:border-[var(--primary)]"
-              >
-                Edit in Google Sheets ↗
-              </a>
-            </>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button
-            onClick={() => {
-              if (sheetOpen && !reportOpen) setReportOpen(true);
-              setSheetOpen((v) => !v);
-            }}
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] font-medium cursor-pointer hover:border-[var(--primary)]"
-          >
-            {sheetOpen ? "Hide Sheet" : "Show Sheet"}
-          </button>
-
-          <button
-            onClick={() => setShareModalOpen(true)}
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] font-medium cursor-pointer hover:border-[var(--primary)] inline-flex items-center gap-1.5"
-          >
-            <span>{shareIcon}</span>
-            <span>Share</span>
-          </button>
-
-          <button
-            onClick={() => setIsNightMode((v) => !v)}
-            role="switch"
-            aria-checked={isNightMode}
-            title="Switch Day / Night Vision"
-            className="relative inline-flex items-center w-12 h-6 rounded-full border border-[var(--border)] bg-[var(--background)] p-0.5 cursor-pointer"
-          >
-            <span
-              className={`w-5 h-5 rounded-full bg-[var(--card)] border border-[var(--border)] shadow-sm flex items-center justify-center transition-transform duration-200 ${
-                isNightMode ? "translate-x-6" : "translate-x-0"
-              }`}
-            >
-              {isNightMode ? (
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="#93c5fd" stroke="#60a5fa" strokeWidth="1.8">
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-                </svg>
-              ) : (
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="#f59e0b" stroke="#f59e0b" strokeWidth="2">
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-                </svg>
               )}
-            </span>
-          </button>
 
-          <button
-            onClick={() => setReportOpen((v) => !v)}
-            className="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer hover:opacity-90"
-          >
-            {reportOpen ? "Hide Studio" : "Open Report Studio"}
-          </button>
-        </div>
-      </header>
+              <span className="px-2 py-0.5 rounded-full liquid-pill text-[10px] uppercase font-semibold tracking-wide text-[var(--muted-foreground)]">
+                {currentRole}
+              </span>
+              <span className="text-[var(--muted-foreground)]">/</span>
+
+              {/* Inline Sheet Tabs right inside M4 Header */}
+              <div className="flex flex-wrap items-center gap-1">
+                {activeWb.tabs.map((t) => {
+                  const active = t.id === activeTab.id;
+                  return (
+                    <button
+                      key={t.id}
+                      onClick={() => {
+                        setWorkbooks((prev) =>
+                          prev.map((w) => (w.id === activeWb.id ? { ...w, activeTabId: t.id } : w))
+                        );
+                      }}
+                      className={`px-3 py-1 rounded-full text-xs cursor-pointer transition ${
+                        active
+                          ? "bg-slate-950 text-white font-semibold"
+                          : "liquid-pill text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                      }`}
+                    >
+                      {t.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                onClick={() => setDriveModalOpen(true)}
+                className="liquid-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--link)] cursor-pointer hover:scale-[1.02] transition"
+              >
+                + Link Sheet
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {activeWb.googleFileId && (
+                <>
+                  <span className="liquid-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--ok)] inline-flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)] animate-pulse" />
+                    <span>{syncNotice || "Auto-Sync Live"}</span>
+                  </span>
+                  <a
+                    href={`https://docs.google.com/spreadsheets/d/${activeWb.googleFileId}/edit`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="cta-dark px-3.5 py-1.5 rounded-full font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <span>Edit in Google Sheets</span>
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                      <path d="M7 17L17 7M9 7h8v8" />
+                    </svg>
+                  </a>
+                </>
+              )}
+              <button
+                onClick={() => setReportOpen((v) => !v)}
+                className="liquid-pill px-3 py-1.5 rounded-full font-semibold cursor-pointer"
+              >
+                {reportOpen ? "Hide Studio" : "Open Studio"}
+              </button>
+            </div>
+          </header>
 
       {/* Slide-Over Left Drawer */}
       {drawerOpen && (
@@ -895,9 +966,9 @@ export function LiveOpsApp() {
                   if (statusMeta.signedIn) setShowFolderHub(true);
                   else setDriveModalOpen(true);
                 }}
-                className="w-full px-3 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer text-left"
+                className="w-full px-3 py-2 rounded-xl cta-dark font-medium cursor-pointer text-left"
               >
-                📁 My Drive Folders
+                My Drive Folders
               </button>
               <label className="block w-full px-3 py-2 rounded-lg border border-[var(--border)] font-medium cursor-pointer hover:border-[var(--primary)] text-left">
                 Import .xlsx / .csv File
@@ -945,8 +1016,8 @@ export function LiveOpsApp() {
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="truncate">{w.fileName}</span>
-                        <span className="opacity-75 shrink-0">
-                          {w.shareConfig.generalAccess === "anyone" ? "🌐" : "🔒"}
+                        <span className="opacity-70 text-[10px] font-mono shrink-0">
+                          {w.shareConfig.generalAccess === "anyone" ? "LINK" : "PRIV"}
                         </span>
                       </div>
                       <div className="text-[var(--muted-foreground)] font-normal mt-0.5">
@@ -999,13 +1070,13 @@ export function LiveOpsApp() {
       )}
 
       {/* Main Split Workspace */}
-      <main className="flex flex-col md:flex-row items-stretch gap-2.5 w-full min-w-0">
+      <main className="flex-1 flex flex-col md:flex-row items-stretch gap-3 w-full min-w-0">
         {/* LEFT: Lightweight Sheet Preview + Drag Column Headers */}
         {sheetOpen && (
         <section
           id="sheet-pane"
           style={{ flex: reportOpen ? `0 0 ${splitPct}%` : "1 1 100%" }}
-          className="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden min-w-0 flex flex-col shadow-sm"
+          className="liquid-card rounded-[28px] overflow-hidden min-w-0 flex flex-col"
         >
           <div className="px-3.5 py-2 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
@@ -1359,6 +1430,8 @@ export function LiveOpsApp() {
           }
         }}
       />
+        </div>
+      </div>
     </div>
   );
 }

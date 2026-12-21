@@ -249,133 +249,115 @@ export function DriveExplorer({
 
   if (!googleConnected) {
     return (
-      <div className="p-4 rounded-xl border border-[var(--border)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="liquid-card rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4 text-xs">
         <div>
-          <div className="font-semibold text-sm">Connect Google Drive</div>
-          <p className="text-[var(--muted-foreground)]">
+          <div className="font-bold text-sm text-[var(--foreground)]">Connect Google Drive</div>
+          <p className="text-[var(--muted-foreground)] mt-0.5">
             {googleOAuthConfigured
-              ? "Sign in with Google to view your Drive folders, create folders/sheets, and import Excel files into any folder."
+              ? "Sign in with Google to browse your Drive folders, create sheets, and import Excel files."
               : "Add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in .env to browse and sync live Google Drive folders."}
           </p>
         </div>
         {googleOAuthConfigured && (
           <a
             href="/api/auth/google"
-            className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold whitespace-nowrap"
+            className="cta-dark px-5 py-2.5 rounded-full font-semibold whitespace-nowrap inline-flex items-center gap-2"
           >
-            Sign in with Google
+            <span>Sign in with Google</span>
           </a>
         )}
       </div>
     );
   }
 
-  return (
-    <div className="space-y-3 text-xs">
-      {/* Direct Google Sheet URL Paste */}
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          type="url"
-          value={sheetUrlInput}
-          onChange={(e) => setSheetUrlInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") handleConnectSheetUrl();
-          }}
-          placeholder="Paste Google Sheet URL (https://docs.google.com/spreadsheets/d/...)"
-          className="flex-1 min-w-[220px] bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-[var(--primary)]"
-        />
-        <button
-          onClick={handleConnectSheetUrl}
-          disabled={Boolean(busyMsg)}
-          className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] font-medium hover:border-[var(--primary)] cursor-pointer disabled:opacity-60"
-        >
-          Link URL
-        </button>
-      </div>
+  const FolderSvg = (
+    <svg className="w-4 h-4 text-[var(--foreground)] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+    </svg>
+  );
+  const SheetSvg = (
+    <svg className="w-4 h-4 text-[var(--primary)] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
+      <rect x="4" y="3" width="16" height="18" rx="2" />
+      <path d="M8 9h8M8 13h8M8 17h5M12 9v8" />
+    </svg>
+  );
+  const UploadSvg = (
+    <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="17 8 12 3 7 8" />
+      <line x1="12" y1="3" x2="12" y2="15" />
+    </svg>
+  );
 
-      {/* Breadcrumbs + Search + Refresh */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1 min-w-0">
-          {breadcrumb.map((b, i) => (
-            <React.Fragment key={b.id}>
-              {i > 0 && <span className="text-[var(--muted-foreground)]">/</span>}
-              <button
-                onClick={() => {
-                  setBreadcrumb((prev) => prev.slice(0, i + 1));
-                  setSearch("");
-                }}
-                className={`px-2 py-1 rounded-md cursor-pointer ${
-                  b.id === currentFolderId && !search.trim()
-                    ? "bg-[var(--primary)]/15 text-[var(--primary)] font-semibold"
-                    : "hover:bg-[var(--background)] text-[var(--muted-foreground)]"
-                }`}
-              >
-                {i === 0 ? "📁 My Drive" : b.name}
-              </button>
-            </React.Fragment>
-          ))}
+  return (
+    <div className="space-y-4 text-xs">
+      {/* #4 Split Action Row: Left Create/Upload | Right Paste Google Sheet URL */}
+      <div className={`grid gap-3.5 ${compact ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2"}`}>
+        <div className="liquid-card rounded-3xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[var(--foreground)]">Create or Upload</div>
+            <div className="text-[11px] text-[var(--muted-foreground)] truncate">
+              Inside <strong className="text-[var(--foreground)]">{currentFolderName}</strong>
+              {googleEmail ? ` • ${googleEmail}` : ""}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => {
+                setShowNewFolder((v) => !v);
+                setShowNewSheet(false);
+              }}
+              className="liquid-pill px-3 py-2 rounded-xl font-medium hover:scale-[1.01] transition cursor-pointer"
+            >
+              + Folder
+            </button>
+            <button
+              onClick={() => {
+                setShowNewSheet((v) => !v);
+                setShowNewFolder(false);
+                if (!newSheetName) setNewSheetName(`Factory_Sheet_${files.length + 1}`);
+              }}
+              className="liquid-pill px-3 py-2 rounded-xl font-medium hover:scale-[1.01] transition cursor-pointer"
+            >
+              + Sheet
+            </button>
+            <label className="cta-dark px-3.5 py-2 rounded-xl font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+              {UploadSvg}
+              <span>Import</span>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv,.tsv,.txt"
+                onChange={handleImportExcelToFolder}
+                className="hidden"
+              />
+            </label>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="liquid-card rounded-3xl p-4 sm:p-5 flex items-center gap-2">
           <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search all Drive..."
-            className="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1 text-xs w-44 focus:outline-none focus:border-[var(--primary)]"
+            type="url"
+            value={sheetUrlInput}
+            onChange={(e) => setSheetUrlInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleConnectSheetUrl();
+            }}
+            placeholder="Paste Google Sheet URL (https://docs.google.com/spreadsheets/d/...)..."
+            className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs focus:outline-none text-[var(--foreground)] placeholder:text-[var(--muted-foreground)]"
           />
           <button
-            onClick={() => loadDrive(currentFolderId, search)}
-            disabled={loading}
-            title="Refresh folder contents"
-            className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] cursor-pointer"
+            onClick={handleConnectSheetUrl}
+            disabled={Boolean(busyMsg)}
+            className="cta-dark px-4 py-2 rounded-xl font-semibold cursor-pointer disabled:opacity-60 shrink-0"
           >
-            {loading ? "..." : "↻"}
+            Open Link
           </button>
-        </div>
-      </div>
-
-      {/* Action Strip for Current Folder */}
-      <div className="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2">
-        <div className="text-[var(--muted-foreground)] truncate">
-          Folder: <strong className="text-[var(--foreground)]">{currentFolderName}</strong>{" "}
-          {googleEmail && <span className="opacity-75">({googleEmail})</span>}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            onClick={() => {
-              setShowNewFolder((v) => !v);
-              setShowNewSheet(false);
-            }}
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] font-medium hover:border-[var(--primary)] cursor-pointer"
-          >
-            + New Folder
-          </button>
-          <button
-            onClick={() => {
-              setShowNewSheet((v) => !v);
-              setShowNewFolder(false);
-              if (!newSheetName) setNewSheetName(`Factory_Sheet_${files.length + 1}`);
-            }}
-            className="px-2.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium hover:opacity-90 cursor-pointer"
-          >
-            + New Google Sheet
-          </button>
-          <label className="px-2.5 py-1.5 rounded-lg border border-dashed border-[var(--primary)] text-[var(--primary)] bg-[var(--card)] font-medium hover:bg-[var(--primary)]/10 cursor-pointer">
-            ⬆ Import Excel to Folder
-            <input
-              type="file"
-              accept=".xlsx,.xls,.csv,.tsv,.txt"
-              onChange={handleImportExcelToFolder}
-              className="hidden"
-            />
-          </label>
         </div>
       </div>
 
       {/* Inline New Folder Creator */}
       {showNewFolder && (
-        <div className="p-2.5 rounded-xl border border-[var(--primary)] bg-[var(--background)] flex flex-wrap items-center gap-2">
+        <div className="liquid-card rounded-2xl p-3 flex flex-wrap items-center gap-2">
           <input
             autoFocus
             type="text"
@@ -386,17 +368,17 @@ export function DriveExplorer({
               if (e.key === "Escape") setShowNewFolder(false);
             }}
             placeholder={`Folder name inside ${currentFolderName}...`}
-            className="flex-1 min-w-[180px] bg-[var(--card)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-[var(--primary)]"
+            className="flex-1 min-w-[180px] liquid-pill rounded-xl px-3 py-1.5 focus:outline-none"
           />
           <button
             onClick={handleCreateFolder}
-            className="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer"
+            className="cta-dark px-3.5 py-1.5 rounded-xl font-semibold cursor-pointer"
           >
             Create Folder
           </button>
           <button
             onClick={() => setShowNewFolder(false)}
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer"
+            className="liquid-pill px-3 py-1.5 rounded-xl text-[var(--muted-foreground)] cursor-pointer"
           >
             Cancel
           </button>
@@ -405,7 +387,7 @@ export function DriveExplorer({
 
       {/* Inline New Sheet Creator */}
       {showNewSheet && (
-        <div className="p-2.5 rounded-xl border border-[var(--primary)] bg-[var(--background)] flex flex-wrap items-center gap-2">
+        <div className="liquid-card rounded-2xl p-3 flex flex-wrap items-center gap-2">
           <input
             autoFocus
             type="text"
@@ -416,14 +398,14 @@ export function DriveExplorer({
               if (e.key === "Escape") setShowNewSheet(false);
             }}
             placeholder={`Sheet name in ${currentFolderName}...`}
-            className="flex-1 min-w-[160px] bg-[var(--card)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-[var(--primary)]"
+            className="flex-1 min-w-[160px] liquid-pill rounded-xl px-3 py-1.5 focus:outline-none"
           />
           <select
             value={newSheetTemplate}
             onChange={(e) =>
               setNewSheetTemplate(e.target.value as "blank" | "spares" | "stock")
             }
-            className="bg-[var(--card)] border border-[var(--border)] rounded-lg px-2 py-1.5"
+            className="liquid-pill rounded-xl px-2.5 py-1.5"
           >
             <option value="blank">Blank Sheet</option>
             <option value="spares">Spare Parts Log</option>
@@ -431,13 +413,13 @@ export function DriveExplorer({
           </select>
           <button
             onClick={handleCreateSheetInFolder}
-            className="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer"
+            className="cta-dark px-3.5 py-1.5 rounded-xl font-semibold cursor-pointer"
           >
             Create &amp; Open
           </button>
           <button
             onClick={() => setShowNewSheet(false)}
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer"
+            className="liquid-pill px-3 py-1.5 rounded-xl text-[var(--muted-foreground)] cursor-pointer"
           >
             Cancel
           </button>
@@ -445,45 +427,100 @@ export function DriveExplorer({
       )}
 
       {busyMsg && (
-        <div className="p-2 rounded-lg border border-[var(--primary)]/40 bg-[var(--primary)]/10 text-[var(--primary)] font-medium">
+        <div className="liquid-pill p-2.5 rounded-2xl text-[var(--primary)] font-medium">
           {busyMsg}
         </div>
       )}
       {errMsg && (
-        <div className="p-2 rounded-lg border border-[var(--error)]/40 bg-[var(--error)]/10 text-[var(--error)] font-medium">
+        <div className="liquid-pill p-2.5 rounded-2xl text-[var(--error)] font-medium">
           {errMsg}
         </div>
       )}
 
+      {/* Breadcrumbs + Search + Refresh */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="flex flex-wrap items-center gap-1 min-w-0">
+          {breadcrumb.map((b, i) => (
+            <React.Fragment key={b.id}>
+              {i > 0 && <span className="text-[var(--muted-foreground)]">/</span>}
+              <button
+                onClick={() => {
+                  setBreadcrumb((prev) => prev.slice(0, i + 1));
+                  setSearch("");
+                }}
+                className={`px-2.5 py-1 rounded-full cursor-pointer transition inline-flex items-center gap-1.5 ${
+                  b.id === currentFolderId && !search.trim()
+                    ? "liquid-pill font-semibold text-[var(--foreground)]"
+                    : "hover:bg-white/60 text-[var(--muted-foreground)]"
+                }`}
+              >
+                {i === 0 && FolderSvg}
+                <span>{b.name}</span>
+              </button>
+            </React.Fragment>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search Drive..."
+            className="liquid-pill rounded-full px-3 py-1 text-xs w-44 focus:outline-none"
+          />
+          <button
+            onClick={() => loadDrive(currentFolderId, search)}
+            disabled={loading}
+            title="Refresh folder contents"
+            className="liquid-pill w-7 h-7 rounded-full inline-flex items-center justify-center cursor-pointer"
+          >
+            {loading ? (
+              <span className="text-[10px]">...</span>
+            ) : (
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                <path d="M21 3v5h-5" />
+              </svg>
+            )}
+          </button>
+        </div>
+      </div>
+
       {/* Folder & File Lists */}
       <div
-        className={`space-y-3 overflow-y-auto pr-0.5 ${
-          compact ? "max-h-72" : "max-h-[420px]"
+        className={`space-y-4 overflow-y-auto pr-0.5 ${
+          compact ? "max-h-72" : "max-h-[460px]"
         }`}
       >
         {/* Folders in Current Location */}
-        <div className="space-y-1.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+        <div className="space-y-2">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted-foreground)] px-1">
             {search.trim()
               ? `Matching Folders (${folders.length})`
-              : `Folders in ${currentFolderName} (${folders.length})`}
+              : `My Drive Folders (${folders.length})`}
           </div>
           {loading ? (
-            <div className="text-[var(--muted-foreground)] py-2">Loading Drive folders...</div>
+            <div className="text-[var(--muted-foreground)] py-2 px-1">Loading Drive folders...</div>
           ) : folders.length === 0 ? (
-            <div className="text-[var(--muted-foreground)] py-1.5">
-              No subfolders here. Click <strong>+ New Folder</strong> above to create one.
+            <div className="text-[var(--muted-foreground)] py-1.5 px-1">
+              No subfolders here. Click <strong>+ Folder</strong> above to create one.
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            <div className={`grid gap-3 ${compact ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"}`}>
               {folders.map((folder) => (
                 <button
                   key={folder.id}
                   onClick={() => openFolder(folder)}
-                  className="text-left p-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] flex items-center justify-between gap-2 cursor-pointer"
+                  className="liquid-card rounded-3xl p-4 sm:p-5 text-left space-y-2.5 hover:scale-[1.01] transition cursor-pointer"
                 >
-                  <div className="min-w-0 font-semibold truncate">📁 {folder.name}</div>
-                  <span className="text-[var(--link)] font-medium shrink-0">Open →</span>
+                  <div className="flex items-center justify-between">
+                    {FolderSvg}
+                    <span className="text-[10px] font-mono text-[var(--muted-foreground)]">Folder</span>
+                  </div>
+                  <div className="min-w-0 font-bold text-xs text-[var(--foreground)] truncate">
+                    {folder.name}
+                  </div>
                 </button>
               ))}
             </div>
@@ -491,37 +528,36 @@ export function DriveExplorer({
         </div>
 
         {/* Spreadsheets / Excel Files in Current Location */}
-        <div className="space-y-1.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+        <div className="space-y-2">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted-foreground)] px-1">
             {search.trim()
               ? `Matching Sheets & Excel Files (${files.length})`
               : `Sheets & Excel Files in ${currentFolderName} (${files.length})`}
           </div>
           {loading ? null : files.length === 0 ? (
-            <div className="text-[var(--muted-foreground)] py-1.5">
-              No spreadsheets inside {currentFolderName}. Create a <strong>+ New Google Sheet</strong> or{" "}
-              <strong>⬆ Import Excel to Folder</strong> above.
+            <div className="text-[var(--muted-foreground)] py-1.5 px-1">
+              No spreadsheets inside {currentFolderName}. Create a <strong>+ Sheet</strong> or <strong>Import</strong> above.
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className={`grid gap-2.5 ${compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"}`}>
               {files.map((f) => (
                 <button
                   key={f.id}
                   disabled={Boolean(busyMsg)}
                   onClick={() => handleOpenDriveFile(f)}
-                  className="w-full text-left p-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] flex items-center justify-between gap-2 cursor-pointer disabled:opacity-60"
+                  className="liquid-pill w-full text-left px-4 py-3 rounded-2xl flex items-center justify-between gap-2 hover:scale-[1.01] transition cursor-pointer disabled:opacity-60"
                 >
-                  <div className="min-w-0 flex items-center gap-2">
-                    <span>{f.isGoogleSheet ? "📄" : "📊"}</span>
-                    <span className="font-medium truncate">{f.name}</span>
+                  <div className="min-w-0 flex items-center gap-2.5">
+                    {SheetSvg}
+                    <span className="font-semibold text-xs truncate">{f.name}</span>
                     {!f.isGoogleSheet && (
-                      <span className="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[10px] text-[var(--muted-foreground)]">
+                      <span className="px-1.5 py-0.5 rounded-full border border-[var(--border)] text-[10px] text-[var(--muted-foreground)]">
                         Excel/CSV
                       </span>
                     )}
                   </div>
-                  <span className="text-[var(--link)] font-semibold shrink-0">
-                    Open in Studio →
+                  <span className="text-[var(--link)] font-semibold shrink-0 text-[11px]">
+                    Open →
                   </span>
                 </button>
               ))}
