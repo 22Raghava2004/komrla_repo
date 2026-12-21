@@ -669,16 +669,6 @@ export function LiveOpsApp() {
     }
   }, [activeWb, activeTab, shareWbId, getPendingTabIdSet]);
 
-  const handleDiscardPendingDrive = useCallback(async () => {
-    if (!activeTab) return;
-    const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: false };
-    pendingDriveTabsRef.current = nextPending;
-    setPendingDriveTabs(nextPending);
-    setMergeUndoByTab((prev) => ({ ...prev, [activeTab.id]: [] }));
-    setDrivePushError("");
-    await syncLinkedSheet(true);
-  }, [activeTab, syncLinkedSheet]);
-
   // Import Excel (.xlsx) / CSV / TSV with banner normalization
   const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1274,13 +1264,6 @@ export function LiveOpsApp() {
                       <span>{pushingToDrive ? "Updating Sheets..." : "Change in Google Sheets"}</span>
                     </button>
                   )}
-                  <button
-                    onClick={handleDiscardPendingDrive}
-                    title="Discard local website merges on this sheet and reload from Google Drive"
-                    className="liquid-pill px-2.5 py-1.5 rounded-full text-[11px] font-medium text-[var(--muted-foreground)] hover:text-[var(--error)] cursor-pointer"
-                  >
-                    Reset from Sheets
-                  </button>
                 </>
               ) : (
                 activeWb.googleFileId && (
