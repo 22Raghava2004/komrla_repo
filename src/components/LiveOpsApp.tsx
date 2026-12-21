@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as XLSX from "xlsx";
 import { evaluateOperations, getVisibleColumns } from "@/lib/formulaEngine";
+import { mergeWorkbooksRefresh, mergeWorkbookUpdate } from "@/lib/workbookState";
 import {
   doesRowMatchMark,
   evaluateCriticalCells,
@@ -79,6 +80,7 @@ export function LiveOpsApp() {
   const [selectedColKey, setSelectedColKey] = useState<string | null>(null);
   const [copiedColKey, setCopiedColKey] = useState<string | null>(null);
   const lastLocalEditRef = useRef<number>(0);
+  const selectedTabByWbRef = useRef<Record<string, string>>({});
 
   const shareWbId = useMemo(() => {
     if (typeof window === "undefined") return null;
@@ -97,7 +99,7 @@ export function LiveOpsApp() {
       workbooks: WorkbookDTO[];
       status: typeof statusMeta;
     };
-    setWorkbooks(data.workbooks);
+    setWorkbooks((prev) => mergeWorkbooksRefresh(prev, data.workbooks, selectedTabByWbRef.current));
     setStatusMeta(data.status);
     const shareTargetExists = queryShare && data.workbooks.some((w) => w.id === queryShare);
     const chosenId =
@@ -198,7 +200,7 @@ export function LiveOpsApp() {
       const data = await res.json();
       if (data.synced && data.workbook) {
         setWorkbooks((prev) =>
-          prev.map((w) => (w.id === data.workbook.id ? data.workbook : w))
+          mergeWorkbookUpdate(prev, data.workbook, selectedTabByWbRef.current)
         );
         setSyncNotice("Synced");
         setTimeout(() => setSyncNotice(""), 2000);
@@ -292,6 +294,27 @@ export function LiveOpsApp() {
     [indexedRows, gridSearch, rowVirtualizer]
   );
 
+  const selectSheetTab = useCallback(
+    (wbId: string, tabId: string) => {
+      selectedTabByWbRef.current[wbId] = tabId;
+      setWorkbooks((prev) =>
+        prev.map((w) => (w.id === wbId ? { ...w, activeTabId: tabId } : w))
+      );
+      if (canEditWb) {
+        fetch(`/api/workbooks/${wbId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "set_active_tab",
+            activeTabId: tabId,
+            viaShareLink: shareWbId === wbId,
+          }),
+        }).catch(() => null);
+      }
+    },
+    [canEditWb, shareWbId]
+  );
+
   // Persist tab updates (used after Merge Names or column resize)
   const persistTabPatch = useCallback(
     async (mutator: (tab: SheetTabDTO) => SheetTabDTO, auditSummary: string) => {
@@ -323,7 +346,7 @@ export function LiveOpsApp() {
         const d = await res.json().catch(() => null);
         if (d?.workbook) {
           setWorkbooks((prev) =>
-            prev.map((w) => (w.id === d.workbook.id ? d.workbook : w))
+            mergeWorkbookUpdate(prev, d.workbook, selectedTabByWbRef.current)
           );
         }
       }
@@ -888,11 +911,7 @@ export function LiveOpsApp() {
                   return (
                     <button
                       key={t.id}
-                      onClick={() => {
-                        setWorkbooks((prev) =>
-                          prev.map((w) => (w.id === activeWb.id ? { ...w, activeTabId: t.id } : w))
-                        );
-                      }}
+                      onClick={() => selectSheetTab(activeWb.id, t.id)}
                       className={`px-3 py-1 rounded-full text-xs cursor-pointer transition ${
                         active
                           ? "bg-slate-950 text-white font-semibold"
@@ -1323,11 +1342,7 @@ export function LiveOpsApp() {
               return (
                 <button
                   key={t.id}
-                  onClick={() => {
-                    setWorkbooks((prev) =>
-                      prev.map((w) => (w.id === activeWb.id ? { ...w, activeTabId: t.id } : w))
-                    );
-                  }}
+                  onClick={() => selectSheetTab(activeWb.id, t.id)}
                   className={`px-2.5 py-1 rounded-md border text-xs font-medium cursor-pointer ${
                     active
                       ? "border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] font-semibold"
@@ -1426,7 +1441,9 @@ export function LiveOpsApp() {
           });
           const d = await res.json();
           if (d.workbook) {
-            setWorkbooks((prev) => prev.map((w) => (w.id === d.workbook.id ? d.workbook : w)));
+            setWorkbooks((prev) =>
+              mergeWorkbookUpdate(prev, d.workbook, selectedTabByWbRef.current)
+            );
           }
         }}
       />

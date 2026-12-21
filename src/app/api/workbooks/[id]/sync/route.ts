@@ -31,7 +31,7 @@ export async function POST(
 
   const wb = await prisma.workbook.findUnique({
     where: { id },
-    include: { tabs: true },
+    include: { tabs: { orderBy: { orderIndex: "asc" } } },
   });
   if (!wb || !wb.googleFileId) {
     return NextResponse.json({ synced: false, workbook: authz.workbook });
@@ -103,7 +103,7 @@ export async function POST(
 
     const refreshed = await prisma.workbook.findUnique({
       where: { id: wb.id },
-      include: { tabs: true },
+      include: { tabs: { orderBy: { orderIndex: "asc" } } },
     });
     const audits = await listAuditEntries(wb.id);
     return NextResponse.json({
