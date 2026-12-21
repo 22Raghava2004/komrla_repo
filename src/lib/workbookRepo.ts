@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import { resolveWorkbookRole } from "@/lib/auth";
 import { inferColumnTypes } from "@/lib/formulaEngine";
+import { readDriveReportSidecar } from "@/lib/googleSheets";
 import { SEED_WORKBOOKS } from "@/lib/seedData";
+import { hasStudioReportContent } from "@/lib/workbookState";
 import type {
   AccessRole,
   AuditEntryDTO,
@@ -11,6 +13,7 @@ import type {
   SheetRow,
   SheetStyles,
   SheetTabDTO,
+  StudioReportState,
   WorkbookDTO,
 } from "@/types/sheet";
 
@@ -350,4 +353,70 @@ export async function createWorkbookFromImport(params: {
   });
 
   return mapWorkbookToDTO(final, "owner");
+}
+
+/**
+ * Hydrates per-tab Report Studio configurations from `<SheetName>.komarla-report.json`
+ * stored inside the spreadsheet's Google Drive folder whenever a tab lacks local
+ * report state or the Drive report file is newer.
+ */
+export async function hydrateWorkbookFromDriveSidecar(
+  workbookId: string,
+  userId: string,
+  googleFileId: string
+): Promise<boolean> {
+  try {
+    const [wb, sidecar] = await Promise.all([
+      prisma.workbook.findUnique({
+        where: { id: workbookId },
+        include: { tabs: { orderBy: { orderIndex: "asc" } } },
+      }),
+      readDriveReportSidecar(userId, googleFileId).catch(() => null),
+    ]);
+    if (!wb || !sidecar?.tabsByName) return false;
+
+    const sidecarUpdatedMs = Date.parse(sidecar.updatedAt || "");
+    const wbSavedMs = wb.lastSavedAt.getTime();
+    const sidecarIsNewer =
+      Number.isFinite(sidecarUpdatedMs) && sidecarUpdatedMs > wbSavedMs;
+
+    let anyUpdated = false;
+    for (const tab of wb.tabs) {
+      const sidecarReport =
+        sidecar.tabsByName[tab.name] ||
+        Object.entries(sidecar.tabsByName).find(
+          ([k]) => k.trim().toLowerCase() === tab.name.trim().toLowerCase()
+        )?.[1];
+      if (!sidecarReport || !hasStudioReportContent(sidecarReport)) continue;
+
+      const curStyles = safeJson<SheetStyles>(tab.stylesJson, {
+        cellStyles: {},
+        colHeaderStyles: {},
+      });
+      const localHasReport = hasStudioReportContent(curStyles.studioReport);
+      if (!localHasReport || sidecarIsNewer) {
+        const nextStyles: SheetStyles = {
+          cellStyles: curStyles.cellStyles || {},
+          colHeaderStyles: curStyles.colHeaderStyles || {},
+          studioReport: {
+            dropCards: Array.isArray(sidecarReport.dropCards)
+              ? sidecarReport.dropCards
+              : [],
+            markedHighlight: sidecarReport.markedHighlight || null,
+            markedCols: Array.isArray(sidecarReport.markedCols)
+              ? sidecarReport.markedCols
+              : [],
+          } satisfies StudioReportState,
+        };
+        await prisma.sheetTab.update({
+          where: { id: tab.id },
+          data: { stylesJson: JSON.stringify(nextStyles) },
+        });
+        anyUpdated = true;
+      }
+    }
+    return anyUpdated;
+  } catch {
+    return false;
+  }
 }

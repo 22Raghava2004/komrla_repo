@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { canEditRole, getSessionUser, resolveWorkbookRole } from "@/lib/auth";
-import { pushTabToGoogleSheet, syncShareToGoogleDrive } from "@/lib/googleSheets";
+import {
+  pushTabToGoogleSheet,
+  syncShareToGoogleDrive,
+  upsertDriveReportSidecar,
+} from "@/lib/googleSheets";
+import { hasStudioReportContent } from "@/lib/workbookState";
 import { prisma } from "@/lib/prisma";
 import {
   getAuthorizedWorkbook,
@@ -14,6 +19,7 @@ import type {
   ShareConfig,
   SheetRow,
   SheetStyles,
+  StudioReportState,
 } from "@/types/sheet";
 
 function parseShareConfig(raw: string): ShareConfig {
@@ -78,6 +84,8 @@ export async function PATCH(
   const body = (await req.json()) as {
     action:
       | "save_workbook"
+      | "save_tab_report"
+      | "push_tab_to_google"
       | "rename_workbook"
       | "update_share"
       | "add_tab"
@@ -91,6 +99,9 @@ export async function PATCH(
     tabName?: string;
     auditSummary?: string;
     auditSource?: string;
+    columns?: ColumnDef[];
+    rows?: SheetRow[];
+    studioReport?: StudioReportState;
     tabs?: {
       id: string;
       name: string;
@@ -235,18 +246,6 @@ export async function PATCH(
       }
     }
   } else if (body.action === "save_workbook") {
-    let driveUserId =
-      user && (user.googleAccessToken || user.googleRefreshToken) ? user.id : null;
-    if (wb.googleFileId && !driveUserId) {
-      const ownerUser = await prisma.user.findUnique({
-        where: { email: wb.ownerEmail },
-        select: { id: true, googleAccessToken: true, googleRefreshToken: true },
-      });
-      if (ownerUser && (ownerUser.googleAccessToken || ownerUser.googleRefreshToken)) {
-        driveUserId = ownerUser.id;
-      }
-    }
-
     if (Array.isArray(body.tabs)) {
       for (const tab of body.tabs) {
         await prisma.sheetTab.update({
@@ -262,15 +261,6 @@ export async function PATCH(
             stylesJson: JSON.stringify(tab.styles),
           },
         });
-        if (wb.googleFileId && driveUserId) {
-          await pushTabToGoogleSheet({
-            userId: driveUserId,
-            spreadsheetId: wb.googleFileId,
-            sheetName: tab.name,
-            columns: tab.columns,
-            rows: tab.rows,
-          }).catch(() => null);
-        }
       }
     }
     await prisma.workbook.update({
@@ -293,11 +283,175 @@ export async function PATCH(
         summary: body.auditSummary,
       });
     }
+  } else if (body.action === "push_tab_to_google") {
+    if (!wb.googleFileId) {
+      return NextResponse.json(
+        { error: "This workbook is not linked to Google Sheets." },
+        { status: 400 }
+      );
+    }
+    const targetTab =
+      wb.tabs.find((t) => t.id === (body.tabId || wb.activeTabId)) || wb.tabs[0];
+    if (!targetTab) {
+      return NextResponse.json({ error: "Target sheet tab not found." }, { status: 404 });
+    }
+    let driveUserId =
+      user && (user.googleAccessToken || user.googleRefreshToken) ? user.id : null;
+    if (!driveUserId) {
+      const ownerUser = await prisma.user.findUnique({
+        where: { email: wb.ownerEmail },
+        select: { id: true, googleAccessToken: true, googleRefreshToken: true },
+      });
+      if (ownerUser && (ownerUser.googleAccessToken || ownerUser.googleRefreshToken)) {
+        driveUserId = ownerUser.id;
+      }
+    }
+    if (!driveUserId) {
+      return NextResponse.json(
+        { error: "Google account is not connected to push changes." },
+        { status: 400 }
+      );
+    }
+
+    const colsToPush: ColumnDef[] = Array.isArray(body.columns)
+      ? body.columns
+      : (JSON.parse(targetTab.columnsJson) as ColumnDef[]);
+    const rowsToPush: SheetRow[] = Array.isArray(body.rows)
+      ? body.rows
+      : (JSON.parse(targetTab.rowsJson) as SheetRow[]);
+
+    try {
+      const pushRes = await pushTabToGoogleSheet({
+        userId: driveUserId,
+        spreadsheetId: wb.googleFileId,
+        sheetName: targetTab.name,
+        columns: colsToPush,
+        rows: rowsToPush,
+      });
+      if (!pushRes.synced) {
+        return NextResponse.json(
+          { error: pushRes.reason || "Could not push changes to Google Sheets." },
+          { status: 400 }
+        );
+      }
+    } catch (err) {
+      return NextResponse.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed to write changes to Google Sheets.",
+        },
+        { status: 400 }
+      );
+    }
+
+    await prisma.workbook.update({
+      where: { id },
+      data: { lastSavedAt: new Date() },
+    });
+    await recordAudit({
+      workbookId: id,
+      sheetName: targetTab.name,
+      actor,
+      source: "google_sync",
+      summary: `Applied website changes in "${targetTab.name}" to Google Sheets`,
+    });
+  } else if (body.action === "save_tab_report" && body.tabId) {
+    const targetTab = wb.tabs.find((t) => t.id === body.tabId);
+    if (!targetTab) {
+      return NextResponse.json({ error: "Target sheet tab not found." }, { status: 404 });
+    }
+    let existingStyles: SheetStyles = { cellStyles: {}, colHeaderStyles: {} };
+    try {
+      existingStyles = JSON.parse(targetTab.stylesJson || "{}") as SheetStyles;
+    } catch {
+      existingStyles = { cellStyles: {}, colHeaderStyles: {} };
+    }
+    const cleanReport: StudioReportState = {
+      dropCards: Array.isArray(body.studioReport?.dropCards)
+        ? body.studioReport.dropCards
+        : [],
+      markedHighlight: body.studioReport?.markedHighlight || null,
+      markedCols: Array.isArray(body.studioReport?.markedCols)
+        ? body.studioReport.markedCols
+        : [],
+    };
+    const nextStyles: SheetStyles = {
+      cellStyles: existingStyles.cellStyles || {},
+      colHeaderStyles: existingStyles.colHeaderStyles || {},
+      studioReport: cleanReport,
+    };
+
+    await prisma.sheetTab.update({
+      where: { id: targetTab.id },
+      data: { stylesJson: JSON.stringify(nextStyles) },
+    });
+    await prisma.workbook.update({
+      where: { id },
+      data: { lastSavedAt: new Date() },
+    });
+
+    let savedToDrive = false;
+    if (wb.googleFileId) {
+      let driveUserId =
+        user && (user.googleAccessToken || user.googleRefreshToken) ? user.id : null;
+      if (!driveUserId) {
+        const ownerUser = await prisma.user.findUnique({
+          where: { email: wb.ownerEmail },
+          select: { id: true, googleAccessToken: true, googleRefreshToken: true },
+        });
+        if (ownerUser && (ownerUser.googleAccessToken || ownerUser.googleRefreshToken)) {
+          driveUserId = ownerUser.id;
+        }
+      }
+      if (driveUserId) {
+        const allTabs = await prisma.sheetTab.findMany({
+          where: { workbookId: id },
+          orderBy: { orderIndex: "asc" },
+        });
+        const tabsByName: Record<string, StudioReportState> = {};
+        for (const t of allTabs) {
+          try {
+            const st = JSON.parse(t.stylesJson || "{}") as SheetStyles;
+            if (st.studioReport && hasStudioReportContent(st.studioReport)) {
+              tabsByName[t.name] = st.studioReport;
+            }
+          } catch {
+            // Skip malformed tab styles
+          }
+        }
+        const driveRes = await upsertDriveReportSidecar({
+          userId: driveUserId,
+          sourceFileId: wb.googleFileId,
+          fileName: wb.fileName,
+          sidecar: {
+            version: 1,
+            sourceFileId: wb.googleFileId,
+            fileName: wb.fileName,
+            updatedAt: new Date().toISOString(),
+            tabsByName,
+          },
+        }).catch(() => ({ saved: false }));
+        savedToDrive = Boolean(driveRes?.saved);
+      }
+    }
+
+    const updatedAfterReport = await prisma.workbook.findUnique({
+      where: { id },
+      include: { tabs: { orderBy: { orderIndex: "asc" } } },
+    });
+    const audits = await listAuditEntries(id);
+    return NextResponse.json({
+      savedToDrive,
+      workbook: updatedAfterReport ? mapWorkbookToDTO(updatedAfterReport, role) : null,
+      audits,
+    });
   }
 
   const updated = await prisma.workbook.findUnique({
     where: { id },
-    include: { tabs: true },
+    include: { tabs: { orderBy: { orderIndex: "asc" } } },
   });
   const audits = await listAuditEntries(id);
   return NextResponse.json({

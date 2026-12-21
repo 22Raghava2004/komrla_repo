@@ -4,6 +4,7 @@ import { fetchGoogleSpreadsheet } from "@/lib/googleSheets";
 import { prisma } from "@/lib/prisma";
 import {
   getAuthorizedWorkbook,
+  hydrateWorkbookFromDriveSidecar,
   listAuditEntries,
   mapWorkbookToDTO,
   recordAudit,
@@ -52,6 +53,12 @@ export async function POST(
   }
 
   try {
+    const skipTabIds = new Set(
+      (url.searchParams.get("skipTabIds") || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
     const remote = await fetchGoogleSpreadsheet(driveUserId, wb.googleFileId);
     const existingByName = new Map(
       wb.tabs.map((t) => [t.name.trim().toLowerCase(), t])
@@ -62,6 +69,7 @@ export async function POST(
       const typedCols = inferColumnTypes(rTab.columns, rTab.rows);
       const match = existingByName.get(rTab.name.trim().toLowerCase()) || wb.tabs[i];
       if (match) {
+        if (skipTabIds.has(match.id)) continue;
         await prisma.sheetTab.update({
           where: { id: match.id },
           data: {
@@ -100,6 +108,8 @@ export async function POST(
       source: "google_sync",
       summary: "Auto-synced live data from Google Sheets",
     });
+
+    await hydrateWorkbookFromDriveSidecar(wb.id, driveUserId, wb.googleFileId);
 
     const refreshed = await prisma.workbook.findUnique({
       where: { id: wb.id },

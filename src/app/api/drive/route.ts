@@ -8,7 +8,11 @@ import {
   listDriveWorkspace,
 } from "@/lib/googleSheets";
 import { SEED_WORKBOOKS } from "@/lib/seedData";
-import { createWorkbookFromImport } from "@/lib/workbookRepo";
+import {
+  createWorkbookFromImport,
+  getAuthorizedWorkbook,
+  hydrateWorkbookFromDriveSidecar,
+} from "@/lib/workbookRepo";
 import type { ColumnDef, SheetRow } from "@/types/sheet";
 
 function getTemplateTabs(template: "blank" | "spares" | "stock" = "blank"): {
@@ -199,6 +203,20 @@ export async function POST(req: Request) {
       tabs: imported.tabs,
       googleFileId: body.spreadsheetId,
     });
+    const hydratedChanged = await hydrateWorkbookFromDriveSidecar(
+      workbook.id,
+      user.id,
+      body.spreadsheetId
+    );
+    if (hydratedChanged) {
+      const authz = await getAuthorizedWorkbook({
+        id: workbook.id,
+        userEmail: user.email,
+      });
+      if (authz?.workbook) {
+        return NextResponse.json({ workbook: authz.workbook }, { status: 201 });
+      }
+    }
     return NextResponse.json({ workbook }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

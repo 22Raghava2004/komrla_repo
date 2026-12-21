@@ -13,6 +13,10 @@ interface MergeNamesModalProps {
   columns: ColumnDef[];
   rows: SheetRow[];
   initialColKey?: string;
+  undoCount?: number;
+  lastUndoSummary?: string;
+  isGoogleLinked?: boolean;
+  onUndoLast?: () => void;
   onClose: () => void;
   onApplyRows: (nextRows: SheetRow[], summary: string) => void;
 }
@@ -22,6 +26,10 @@ export function MergeNamesModal({
   columns,
   rows,
   initialColKey,
+  undoCount = 0,
+  lastUndoSummary,
+  isGoogleLinked = false,
+  onUndoLast,
   onClose,
   onApplyRows,
 }: MergeNamesModalProps) {
@@ -159,15 +167,35 @@ export function MergeNamesModal({
           <div>
             <h3 className="font-semibold text-sm">Merge Variants</h3>
             <p className="text-[var(--muted-foreground)]">
-              Search or click item blocks to select &amp; merge, drag onto another block, or click ✎ to rename.
+              {isGoogleLinked
+                ? "Changes apply in this website first (Google Drive stays untouched until you click Change in Google Sheets)."
+                : "Search or click item blocks to select & merge, drag onto another block, or click ✎ to rename."}
             </p>
           </div>
-          <button
-            onClick={onClose}
-            className="text-[var(--muted-foreground)] hover:underline cursor-pointer"
-          >
-            Close
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {undoCount > 0 && onUndoLast && (
+              <button
+                onClick={() => {
+                  onUndoLast();
+                  setNotice(
+                    lastUndoSummary
+                      ? `Undid: ${lastUndoSummary}`
+                      : "Reverted last merge."
+                  );
+                }}
+                title={lastUndoSummary ? `Undo: ${lastUndoSummary}` : "Undo last merge"}
+                className="px-2.5 py-1 rounded-lg border border-[var(--warn)]/60 bg-[var(--warn)]/10 text-[var(--warn)] font-semibold hover:bg-[var(--warn)]/20 cursor-pointer"
+              >
+                ↺ Undo ({undoCount})
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="text-[var(--muted-foreground)] hover:underline cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

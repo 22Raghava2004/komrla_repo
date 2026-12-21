@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  hasStudioReportContent,
   mergeWorkbookUpdate,
   mergeWorkbooksRefresh,
   preserveWorkbookActiveTab,
@@ -70,5 +71,34 @@ describe("Workbook activeTabId preservation across auto-sync & refresh", () => {
 
     const next = mergeWorkbooksRefresh(clientState, refreshedServerList, { wb1: "tab3" });
     expect(next[0].activeTabId).toBe("tab3");
+  });
+
+  it("preserves local unpushed tab rows across background sync for pendingTabIds", () => {
+    const localWb = makeWorkbook("tab2");
+    localWb.tabs[1].rows = [{ vendor: "RK MILL" }];
+    const remoteSyncWb = makeWorkbook("tab1");
+    remoteSyncWb.tabs[1].rows = [{ vendor: "rk mill" }];
+    remoteSyncWb.tabs[0].rows = [{ vendor: "UPDATED REMOTE" }];
+
+    const pending = new Set(["tab2"]);
+    const next = mergeWorkbookUpdate([localWb], remoteSyncWb, { wb1: "tab2" }, pending);
+
+    expect(next[0].activeTabId).toBe("tab2");
+    expect(next[0].tabs[1].rows).toEqual([{ vendor: "RK MILL" }]);
+    expect(next[0].tabs[0].rows).toEqual([{ vendor: "UPDATED REMOTE" }]);
+  });
+
+  it("detects whether a StudioReportState has persisted report content", () => {
+    expect(hasStudioReportContent(undefined)).toBe(false);
+    expect(
+      hasStudioReportContent({ dropCards: [], markedHighlight: null, markedCols: [] })
+    ).toBe(false);
+    expect(
+      hasStudioReportContent({
+        dropCards: [],
+        markedHighlight: null,
+        markedCols: ["costGst"],
+      })
+    ).toBe(true);
   });
 });

@@ -4,7 +4,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as XLSX from "xlsx";
 import { evaluateOperations, getVisibleColumns } from "@/lib/formulaEngine";
-import { mergeWorkbooksRefresh, mergeWorkbookUpdate } from "@/lib/workbookState";
+import {
+  hasStudioReportContent,
+  mergeWorkbooksRefresh,
+  mergeWorkbookUpdate,
+} from "@/lib/workbookState";
 import {
   doesRowMatchMark,
   evaluateCriticalCells,
@@ -23,6 +27,7 @@ import type {
   ShareConfig,
   SheetRow,
   SheetTabDTO,
+  StudioReportState,
   WorkbookDTO,
 } from "@/types/sheet";
 
@@ -87,14 +92,48 @@ export function LiveOpsApp() {
   const [renamingWb, setRenamingWb] = useState(false);
   const [wbNameDraft, setWbNameDraft] = useState("");
 
-  // Report Studio state (starts completely empty per user design)
+  // Report Studio state (persisted per sheet tab & in Google Drive folder)
   const [dropCards, setDropCards] = useState<DropCard[]>([]);
   const [markedHighlight, setMarkedHighlight] = useState<MarkedHighlight | null>(null);
+  const [markedCols, setMarkedCols] = useState<string[]>([]);
+  const [reportSaveStatus, setReportSaveStatus] = useState<string>("");
   const [jumpFlashRow, setJumpFlashRow] = useState<number | null>(null);
   const [selectedColKey, setSelectedColKey] = useState<string | null>(null);
   const [copiedColKey, setCopiedColKey] = useState<string | null>(null);
   const lastLocalEditRef = useRef<number>(0);
   const selectedTabByWbRef = useRef<Record<string, string>>({});
+  const loadedReportSnapshotRef = useRef<{ tabId: string; json: string }>({
+    tabId: "",
+    json: "",
+  });
+  const pendingReportSaveRef = useRef<{
+    wbId: string;
+    tabId: string;
+    studioReport: StudioReportState;
+    hasGoogleDrive: boolean;
+  } | null>(null);
+  const reportSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [mergeUndoByTab, setMergeUndoByTab] = useState<
+    Record<string, { prevRows: SheetRow[]; summary: string }[]>
+  >({});
+  const [pendingDriveTabs, setPendingDriveTabs] = useState<Record<string, boolean>>({});
+  const pendingDriveTabsRef = useRef<Record<string, boolean>>({});
+  const [pushingToDrive, setPushingToDrive] = useState(false);
+  const [drivePushError, setDrivePushError] = useState("");
+
+  useEffect(() => {
+    pendingDriveTabsRef.current = pendingDriveTabs;
+  }, [pendingDriveTabs]);
+
+  const getPendingTabIdSet = useCallback(
+    () =>
+      new Set(
+        Object.entries(pendingDriveTabsRef.current)
+          .filter(([, pending]) => pending)
+          .map(([id]) => id)
+      ),
+    []
+  );
 
   const shareWbId = useMemo(() => {
     if (typeof window === "undefined") return null;
@@ -113,7 +152,14 @@ export function LiveOpsApp() {
       workbooks: WorkbookDTO[];
       status: typeof statusMeta;
     };
-    setWorkbooks((prev) => mergeWorkbooksRefresh(prev, data.workbooks, selectedTabByWbRef.current));
+    setWorkbooks((prev) =>
+      mergeWorkbooksRefresh(
+        prev,
+        data.workbooks,
+        selectedTabByWbRef.current,
+        getPendingTabIdSet()
+      )
+    );
     setStatusMeta(data.status);
     const shareTargetExists = queryShare && data.workbooks.some((w) => w.id === queryShare);
     const chosenId =
@@ -197,14 +243,151 @@ export function LiveOpsApp() {
     return [{ id: "root", name: "My Drive" }];
   }, [activeWb, drivePathsByWb]);
 
-  // Reset Report Studio cards when switching tab
+  const flushTabReportSave = useCallback(
+    async (payload: {
+      wbId: string;
+      tabId: string;
+      studioReport: StudioReportState;
+      hasGoogleDrive: boolean;
+    }) => {
+      if (!canEditWb) return;
+      setReportSaveStatus("Saving report...");
+      try {
+        const res = await fetch(`/api/workbooks/${payload.wbId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "save_tab_report",
+            viaShareLink: shareWbId === payload.wbId,
+            tabId: payload.tabId,
+            studioReport: payload.studioReport,
+          }),
+        });
+        const d = await res.json().catch(() => null);
+        if (res.ok) {
+          setReportSaveStatus(
+            d?.savedToDrive
+              ? "✓ Saved in Drive folder"
+              : payload.hasGoogleDrive
+              ? "✓ Saved locally"
+              : "✓ Saved"
+          );
+        } else {
+          setReportSaveStatus("");
+        }
+      } catch {
+        setReportSaveStatus("");
+      }
+    },
+    [canEditWb, shareWbId]
+  );
+
+  // Load saved per-tab Report Studio config when switching sheet tabs (never resets on same-tab sync!)
   useEffect(() => {
-    setDropCards([]);
-    setMarkedHighlight(null);
+    const nextTabId = activeTab?.id || "";
+    if (nextTabId === loadedReportSnapshotRef.current.tabId) return;
+
+    if (reportSaveTimerRef.current) {
+      clearTimeout(reportSaveTimerRef.current);
+      reportSaveTimerRef.current = null;
+    }
+    if (pendingReportSaveRef.current) {
+      const pending = pendingReportSaveRef.current;
+      pendingReportSaveRef.current = null;
+      flushTabReportSave(pending);
+    }
+
+    const savedReport = activeTab?.styles?.studioReport;
+    const normalizedReport: StudioReportState = {
+      dropCards: Array.isArray(savedReport?.dropCards) ? savedReport.dropCards : [],
+      markedHighlight: savedReport?.markedHighlight || null,
+      markedCols: Array.isArray(savedReport?.markedCols) ? savedReport.markedCols : [],
+    };
+    loadedReportSnapshotRef.current = {
+      tabId: nextTabId,
+      json: JSON.stringify(normalizedReport),
+    };
+    setDropCards(normalizedReport.dropCards);
+    setMarkedHighlight(normalizedReport.markedHighlight);
+    setMarkedCols(normalizedReport.markedCols || []);
+    setReportSaveStatus(
+      hasStudioReportContent(normalizedReport)
+        ? activeWb?.googleFileId
+          ? "✓ Saved in Drive folder"
+          : "✓ Saved"
+        : ""
+    );
     setGridSearch("");
     setSelectedColKey(null);
     setCopiedColKey(null);
-  }, [activeTab?.id]);
+  }, [activeTab?.id, activeTab?.styles?.studioReport, activeWb?.googleFileId, flushTabReportSave]);
+
+  // Auto-save Report Studio config to DB + Drive folder sidecar when user changes cards/marks
+  useEffect(() => {
+    if (!activeWb || !activeTab) return;
+    if (loadedReportSnapshotRef.current.tabId !== activeTab.id) return;
+
+    const studioReport: StudioReportState = {
+      dropCards,
+      markedHighlight,
+      markedCols,
+    };
+    const serialized = JSON.stringify(studioReport);
+    if (serialized === loadedReportSnapshotRef.current.json) return;
+
+    loadedReportSnapshotRef.current.json = serialized;
+    const targetWbId = activeWb.id;
+    const targetTabId = activeTab.id;
+    const hasGoogleDrive = Boolean(activeWb.googleFileId);
+
+    setWorkbooks((prev) =>
+      prev.map((w) =>
+        w.id !== targetWbId
+          ? w
+          : {
+              ...w,
+              tabs: w.tabs.map((t) =>
+                t.id !== targetTabId
+                  ? t
+                  : {
+                      ...t,
+                      styles: {
+                        cellStyles: t.styles?.cellStyles || {},
+                        colHeaderStyles: t.styles?.colHeaderStyles || {},
+                        studioReport,
+                      },
+                    }
+              ),
+            }
+      )
+    );
+
+    if (!canEditWb) return;
+    const payload = {
+      wbId: targetWbId,
+      tabId: targetTabId,
+      studioReport,
+      hasGoogleDrive,
+    };
+    pendingReportSaveRef.current = payload;
+    setReportSaveStatus("Saving...");
+
+    if (reportSaveTimerRef.current) clearTimeout(reportSaveTimerRef.current);
+    reportSaveTimerRef.current = setTimeout(() => {
+      const latest = pendingReportSaveRef.current;
+      pendingReportSaveRef.current = null;
+      reportSaveTimerRef.current = null;
+      if (latest) flushTabReportSave(latest);
+    }, 850);
+  }, [
+    dropCards,
+    markedHighlight,
+    markedCols,
+    activeWb,
+    activeTab,
+    canEditWb,
+    flushTabReportSave,
+  ]);
 
   // Ctrl+C on selected column header -> Ctrl+V to drop into Report Studio
   useEffect(() => {
@@ -237,30 +420,48 @@ export function LiveOpsApp() {
   }, [activeTab, selectedColKey, copiedColKey]);
 
   // Auto-sync live Google Sheet data silently when active workbook is linked to Drive
-  const syncLinkedSheet = useCallback(async () => {
-    if (!activeWb?.googleFileId) return;
-    if (Date.now() - lastLocalEditRef.current < 15000) return;
-    const suffix = shareWbId && activeWb.id === shareWbId ? "?share=1" : "";
-    try {
-      const res = await fetch(`/api/workbooks/${activeWb.id}/sync${suffix}`, {
-        method: "POST",
-      });
-      const data = await res.json();
-      if (data.synced && data.workbook) {
-        setWorkbooks((prev) =>
-          mergeWorkbookUpdate(prev, data.workbook, selectedTabByWbRef.current)
+  const syncLinkedSheet = useCallback(
+    async (force = false) => {
+      if (!activeWb?.googleFileId) return;
+      if (!force && Date.now() - lastLocalEditRef.current < 15000) return;
+      const params = new URLSearchParams();
+      if (shareWbId && activeWb.id === shareWbId) params.set("share", "1");
+      const pendingSet = getPendingTabIdSet();
+      const skipIds = [...pendingSet].filter((tabId) =>
+        activeWb.tabs.some((t) => t.id === tabId)
+      );
+      if (skipIds.length > 0) params.set("skipTabIds", skipIds.join(","));
+      const qs = params.toString();
+      try {
+        const res = await fetch(
+          `/api/workbooks/${activeWb.id}/sync${qs ? `?${qs}` : ""}`,
+          { method: "POST" }
         );
-        setSyncNotice("Synced");
-        setTimeout(() => setSyncNotice(""), 2000);
+        const data = await res.json();
+        if (data.synced && data.workbook) {
+          setWorkbooks((prev) =>
+            mergeWorkbookUpdate(
+              prev,
+              data.workbook,
+              selectedTabByWbRef.current,
+              getPendingTabIdSet()
+            )
+          );
+          setSyncNotice("Synced");
+          setTimeout(() => setSyncNotice(""), 2000);
+        }
+      } catch {
+        // Silent background retry later
       }
-    } catch {
-      // Silent background retry later
-    }
-  }, [activeWb?.id, activeWb?.googleFileId, shareWbId]);
+    },
+    [activeWb?.id, activeWb?.googleFileId, activeWb?.tabs, shareWbId, getPendingTabIdSet]
+  );
 
   useEffect(() => {
     if (!activeWb?.googleFileId) return;
-    const timer = setInterval(syncLinkedSheet, 30000);
+    const timer = setInterval(() => {
+      syncLinkedSheet();
+    }, 30000);
     const onFocus = () => {
       syncLinkedSheet();
     };
@@ -363,7 +564,7 @@ export function LiveOpsApp() {
     [canEditWb, shareWbId]
   );
 
-  // Persist tab updates (used after Merge Names or column resize)
+  // Persist tab updates locally in our website DB first (Google Drive is untouched until user clicks Change in Sheets)
   const persistTabPatch = useCallback(
     async (mutator: (tab: SheetTabDTO) => SheetTabDTO, auditSummary: string) => {
       if (!activeWb || !activeTab) return;
@@ -385,7 +586,7 @@ export function LiveOpsApp() {
           fileName: activeWb.fileName,
           activeTabId: activeWb.activeTabId,
           shareConfig: activeWb.shareConfig,
-          tabs: nextTabs,
+          tabs: [nextTab],
           auditSummary,
           auditSource: "studio",
         }),
@@ -394,13 +595,89 @@ export function LiveOpsApp() {
         const d = await res.json().catch(() => null);
         if (d?.workbook) {
           setWorkbooks((prev) =>
-            mergeWorkbookUpdate(prev, d.workbook, selectedTabByWbRef.current)
+            mergeWorkbookUpdate(
+              prev,
+              d.workbook,
+              selectedTabByWbRef.current,
+              getPendingTabIdSet()
+            )
           );
         }
       }
     },
-    [activeWb, activeTab, canEditWb, shareWbId]
+    [activeWb, activeTab, canEditWb, shareWbId, getPendingTabIdSet]
   );
+
+  const handleUndoMerge = useCallback(() => {
+    if (!activeTab) return;
+    const stack = mergeUndoByTab[activeTab.id] || [];
+    if (stack.length === 0) return;
+    const last = stack[stack.length - 1];
+    const nextStack = stack.slice(0, -1);
+    setMergeUndoByTab((prev) => ({ ...prev, [activeTab.id]: nextStack }));
+    if (nextStack.length === 0) {
+      const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: false };
+      pendingDriveTabsRef.current = nextPending;
+      setPendingDriveTabs(nextPending);
+    }
+    setDrivePushError("");
+    setSyncNotice(`Undid: ${last.summary}`);
+    setTimeout(() => setSyncNotice(""), 2400);
+    persistTabPatch((tab) => ({ ...tab, rows: last.prevRows }), `Undid merge: ${last.summary}`);
+  }, [activeTab, mergeUndoByTab, persistTabPatch]);
+
+  const handlePushTabToGoogleSheets = useCallback(async () => {
+    if (!activeWb?.googleFileId || !activeTab) return;
+    setPushingToDrive(true);
+    setDrivePushError("");
+    try {
+      const res = await fetch(`/api/workbooks/${activeWb.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "push_tab_to_google",
+          viaShareLink: shareWbId === activeWb.id,
+          tabId: activeTab.id,
+          columns: activeTab.columns,
+          rows: activeTab.rows,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDrivePushError(d.error || "Could not update Google Sheets.");
+        return;
+      }
+      const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: false };
+      pendingDriveTabsRef.current = nextPending;
+      setPendingDriveTabs(nextPending);
+      if (d?.workbook) {
+        setWorkbooks((prev) =>
+          mergeWorkbookUpdate(
+            prev,
+            d.workbook,
+            selectedTabByWbRef.current,
+            getPendingTabIdSet()
+          )
+        );
+      }
+      setSyncNotice("Updated Google Sheets ✓");
+      setTimeout(() => setSyncNotice(""), 2800);
+    } catch {
+      setDrivePushError("Network error while updating Google Sheets.");
+    } finally {
+      setPushingToDrive(false);
+    }
+  }, [activeWb, activeTab, shareWbId, getPendingTabIdSet]);
+
+  const handleDiscardPendingDrive = useCallback(async () => {
+    if (!activeTab) return;
+    const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: false };
+    pendingDriveTabsRef.current = nextPending;
+    setPendingDriveTabs(nextPending);
+    setMergeUndoByTab((prev) => ({ ...prev, [activeTab.id]: [] }));
+    setDrivePushError("");
+    await syncLinkedSheet(true);
+  }, [activeTab, syncLinkedSheet]);
 
   // Import Excel (.xlsx) / CSV / TSV with banner normalization
   const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -817,13 +1094,12 @@ export function LiveOpsApp() {
         {/* M4 Slim Frosted Left Icon Rail */}
         <aside className="w-14 shrink-0 liquid-card rounded-3xl py-4 flex flex-col items-center justify-between no-print">
           <div className="flex flex-col items-center gap-3">
-            <button
-              onClick={() => openDriveHubAt()}
-              title="Komarla LiveOps — Back to Drive Hub"
-              className="w-8 h-8 rounded-xl bg-slate-950 text-white flex items-center justify-center font-bold text-xs tracking-tight cursor-pointer hover:opacity-90"
+            <span
+              title="Komarla LiveOps"
+              className="w-8 h-8 rounded-xl bg-slate-950 text-white flex items-center justify-center font-bold text-xs tracking-tight select-none"
             >
               K
-            </button>
+            </span>
             <button
               onClick={() => openDriveHubAt(activeDriveCrumbs)}
               title="Drive Folders Hub"
@@ -970,24 +1246,62 @@ export function LiveOpsApp() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {activeWb.googleFileId && (
+              {(mergeUndoByTab[activeTab.id]?.length ?? 0) > 0 && (
+                <button
+                  onClick={handleUndoMerge}
+                  title={`Undo: ${
+                    mergeUndoByTab[activeTab.id][mergeUndoByTab[activeTab.id].length - 1]
+                      ?.summary
+                  }`}
+                  className="liquid-pill px-3 py-1.5 rounded-full font-semibold text-[var(--warn)] cursor-pointer hover:scale-[1.02] transition"
+                >
+                  ↺ Undo Merge ({mergeUndoByTab[activeTab.id].length})
+                </button>
+              )}
+
+              {activeWb.googleFileId && pendingDriveTabs[activeTab.id] ? (
                 <>
-                  <span className="liquid-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--ok)] inline-flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)] animate-pulse" />
-                    <span>{syncNotice || "Auto-Sync Live"}</span>
+                  <span className="liquid-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--warn)] inline-flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--warn)]" />
+                    <span>Website Only (Not in Sheets)</span>
                   </span>
-                  <a
-                    href={`https://docs.google.com/spreadsheets/d/${activeWb.googleFileId}/edit`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="cta-dark px-3.5 py-1.5 rounded-full font-semibold inline-flex items-center gap-1.5"
+                  {canEditWb && (
+                    <button
+                      onClick={handlePushTabToGoogleSheets}
+                      disabled={pushingToDrive}
+                      className="cta-dark px-3.5 py-1.5 rounded-full font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <span>{pushingToDrive ? "Updating Sheets..." : "Change in Google Sheets"}</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={handleDiscardPendingDrive}
+                    title="Discard local website merges on this sheet and reload from Google Drive"
+                    className="liquid-pill px-2.5 py-1.5 rounded-full text-[11px] font-medium text-[var(--muted-foreground)] hover:text-[var(--error)] cursor-pointer"
                   >
-                    <span>Edit in Google Sheets</span>
-                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                      <path d="M7 17L17 7M9 7h8v8" />
-                    </svg>
-                  </a>
+                    Reset from Sheets
+                  </button>
                 </>
+              ) : (
+                activeWb.googleFileId && (
+                  <>
+                    <span className="liquid-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--ok)] inline-flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)] animate-pulse" />
+                      <span>{syncNotice || "Auto-Sync Live"}</span>
+                    </span>
+                    <a
+                      href={`https://docs.google.com/spreadsheets/d/${activeWb.googleFileId}/edit`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="cta-dark px-3.5 py-1.5 rounded-full font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <span>Edit in Google Sheets</span>
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                        <path d="M7 17L17 7M9 7h8v8" />
+                      </svg>
+                    </a>
+                  </>
+                )
               )}
               <button
                 onClick={() => setReportOpen((v) => !v)}
@@ -997,6 +1311,18 @@ export function LiveOpsApp() {
               </button>
             </div>
           </header>
+
+          {drivePushError && (
+            <div className="px-3.5 py-2 rounded-2xl border border-[var(--error)]/40 bg-[var(--error)]/10 text-xs text-[var(--error)] flex items-center justify-between gap-2 no-print">
+              <span>Google Sheets update failed: {drivePushError}</span>
+              <button
+                onClick={() => setDrivePushError("")}
+                className="font-bold cursor-pointer hover:underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
       {/* Slide-Over Left Drawer */}
       {drawerOpen && (
@@ -1376,17 +1702,24 @@ export function LiveOpsApp() {
           <div className="px-3 py-1.5 border-t border-[var(--border)] bg-[var(--background)] flex items-center gap-1.5 overflow-x-auto no-print">
             {activeWb.tabs.map((t) => {
               const active = t.id === activeTab.id;
+              const hasReport = hasStudioReportContent(t.styles?.studioReport);
               return (
                 <button
                   key={t.id}
                   onClick={() => selectSheetTab(activeWb.id, t.id)}
-                  className={`px-2.5 py-1 rounded-md border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
                     active
                       ? "border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] font-semibold"
                       : "border-transparent text-[var(--muted-foreground)] hover:bg-[var(--card)]"
                   }`}
                 >
-                  {t.name}
+                  <span>{t.name}</span>
+                  {hasReport && (
+                    <span
+                      title="Saved Report Studio cards on this sheet"
+                      className="w-1.5 h-1.5 rounded-full bg-[var(--success)]"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -1425,6 +1758,9 @@ export function LiveOpsApp() {
             setDropCards={setDropCards}
             markedHighlight={markedHighlight}
             setMarkedHighlight={setMarkedHighlight}
+            markedCols={markedCols}
+            setMarkedCols={setMarkedCols}
+            reportSaveStatus={reportSaveStatus}
             cardHitMap={critEval.cardHitMap}
             criticalRowsCount={critEval.buyItems.length}
             hasStockBuyHits={critEval.buyItems.some((b) => b.isLow)}
@@ -1447,8 +1783,28 @@ export function LiveOpsApp() {
         columns={visibleCols}
         rows={activeTab.rows}
         initialColKey={mergeDefaultColKey}
+        undoCount={mergeUndoByTab[activeTab.id]?.length ?? 0}
+        lastUndoSummary={
+          mergeUndoByTab[activeTab.id]?.[mergeUndoByTab[activeTab.id].length - 1]?.summary
+        }
+        isGoogleLinked={Boolean(activeWb.googleFileId)}
+        onUndoLast={handleUndoMerge}
         onClose={() => setMergeModalOpen(false)}
         onApplyRows={(nextRows, summary) => {
+          const prevRowsSnapshot = activeTab.rows;
+          setMergeUndoByTab((prev) => ({
+            ...prev,
+            [activeTab.id]: [
+              ...(prev[activeTab.id] || []).slice(-19),
+              { prevRows: prevRowsSnapshot, summary },
+            ],
+          }));
+          if (activeWb.googleFileId) {
+            const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
+            pendingDriveTabsRef.current = nextPending;
+            setPendingDriveTabs(nextPending);
+          }
+          setDrivePushError("");
           persistTabPatch((tab) => ({ ...tab, rows: nextRows }), summary);
         }}
       />

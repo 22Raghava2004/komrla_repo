@@ -1,3 +1,5 @@
+import type { DropCard, MarkedHighlight } from "@/lib/studioEngine";
+
 export type ColumnDataType = "char" | "num" | "date" | "time" | "boolean" | "span";
 
 export interface ColumnDef {
@@ -18,9 +20,16 @@ export interface CellStyle {
   bold?: boolean;
 }
 
+export interface StudioReportState {
+  dropCards: DropCard[];
+  markedHighlight: MarkedHighlight | null;
+  markedCols?: string[];
+}
+
 export interface SheetStyles {
   cellStyles: Record<string, CellStyle>;
   colHeaderStyles: Record<string, CellStyle>;
+  studioReport?: StudioReportState;
 }
 
 export interface ChartSuggestion {

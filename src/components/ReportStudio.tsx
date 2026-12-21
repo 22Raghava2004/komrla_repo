@@ -47,6 +47,9 @@ interface ReportStudioProps {
   setDropCards: React.Dispatch<React.SetStateAction<DropCard[]>>;
   markedHighlight: MarkedHighlight | null;
   setMarkedHighlight: React.Dispatch<React.SetStateAction<MarkedHighlight | null>>;
+  markedCols: string[];
+  setMarkedCols: React.Dispatch<React.SetStateAction<string[]>>;
+  reportSaveStatus?: string;
   cardHitMap: Map<string, number>;
   criticalRowsCount: number;
   hasStockBuyHits: boolean;
@@ -86,6 +89,9 @@ export function ReportStudio({
   setDropCards,
   markedHighlight,
   setMarkedHighlight,
+  markedCols,
+  setMarkedCols,
+  reportSaveStatus,
   cardHitMap,
   criticalRowsCount,
   hasStockBuyHits,
@@ -96,7 +102,6 @@ export function ReportStudio({
 }: ReportStudioProps) {
   const [dragOver, setDragOver] = useState(false);
   const [markedDragOver, setMarkedDragOver] = useState(false);
-  const [markedCols, setMarkedCols] = useState<string[]>([]);
 
   const visibleCols = useMemo(
     () => tab.columns.filter((c) => !c.virtual),
@@ -382,11 +387,16 @@ export function ReportStudio({
       <div className="liquid-card rounded-[28px] p-4 space-y-3 flex-1 flex flex-col">
         {/* Report Studio Top Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2.5">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <h2 className="font-semibold text-sm">Report Studio</h2>
             {dropCards.length > 0 && (
               <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">
                 {dropCards.length} card{dropCards.length === 1 ? "" : "s"}
+              </span>
+            )}
+            {reportSaveStatus && (dropCards.length > 0 || markedHighlight || markedCols.length > 0) && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--success)]/10 border border-[var(--success)]/30 text-[var(--success)] font-medium truncate max-w-[240px]">
+                {reportSaveStatus}
               </span>
             )}
           </div>
