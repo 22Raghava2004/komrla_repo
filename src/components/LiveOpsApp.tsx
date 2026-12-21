@@ -62,6 +62,20 @@ export function LiveOpsApp() {
 
   // Modals & Folder Hub
   const [showFolderHub, setShowFolderHub] = useState(false);
+  const [hubBreadcrumb, setHubBreadcrumb] = useState<{ id: string; name: string }[]>([
+    { id: "root", name: "My Drive" },
+  ]);
+  const [drivePathsByWb, setDrivePathsByWb] = useState<
+    Record<string, { id: string; name: string }[]>
+  >(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = window.localStorage.getItem("komarla_drive_paths_v1");
+      return raw ? (JSON.parse(raw) as Record<string, { id: string; name: string }[]>) : {};
+    } catch {
+      return {};
+    }
+  });
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [newSheetModalOpen, setNewSheetModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
@@ -148,6 +162,40 @@ export function LiveOpsApp() {
   const currentRole = activeWb?.currentUserRole || "owner";
   const isOwnerWb = currentRole === "owner";
   const canEditWb = currentRole === "owner" || currentRole === "editor";
+
+  const rememberDriveLocation = useCallback(
+    (wbId: string, location?: { id: string; name: string }[]) => {
+      if (!location || location.length === 0) return;
+      setDrivePathsByWb((prev) => {
+        const next = { ...prev, [wbId]: location };
+        try {
+          window.localStorage.setItem("komarla_drive_paths_v1", JSON.stringify(next));
+        } catch {
+          // Ignore storage quota errors
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const openDriveHubAt = useCallback(
+    (crumbs?: { id: string; name: string }[]) => {
+      setHubBreadcrumb(
+        crumbs && crumbs.length > 0 ? crumbs : [{ id: "root", name: "My Drive" }]
+      );
+      if (statusMeta.signedIn) setShowFolderHub(true);
+      else setDriveModalOpen(true);
+    },
+    [statusMeta.signedIn]
+  );
+
+  const activeDriveCrumbs = useMemo(() => {
+    if (!activeWb?.googleFileId) return [];
+    const saved = drivePathsByWb[activeWb.id];
+    if (saved && saved.length > 0) return saved;
+    return [{ id: "root", name: "My Drive" }];
+  }, [activeWb, drivePathsByWb]);
 
   // Reset Report Studio cards when switching tab
   useEffect(() => {
@@ -479,7 +527,8 @@ export function LiveOpsApp() {
           setGuestMode(true);
           setNewSheetModalOpen(true);
         }}
-        onWorkbookReady={async (wb) => {
+        onWorkbookReady={async (wb, location) => {
+          rememberDriveLocation(wb.id, location);
           setDriveModalOpen(false);
           setShowFolderHub(false);
           setGuestMode(true);
@@ -589,7 +638,9 @@ export function LiveOpsApp() {
               googleConnected={statusMeta.googleConnected}
               googleOAuthConfigured={statusMeta.googleOAuthConfigured}
               googleEmail={statusMeta.googleEmail}
-              onWorkbookReady={async (wb) => {
+              initialBreadcrumb={hubBreadcrumb}
+              onWorkbookReady={async (wb, location) => {
+                rememberDriveLocation(wb.id, location);
                 setShowFolderHub(false);
                 setGuestMode(true);
                 await refreshAll(wb.id);
@@ -767,20 +818,14 @@ export function LiveOpsApp() {
         <aside className="w-14 shrink-0 liquid-card rounded-3xl py-4 flex flex-col items-center justify-between no-print">
           <div className="flex flex-col items-center gap-3">
             <button
-              onClick={() => {
-                if (statusMeta.signedIn) setShowFolderHub(true);
-                else setDriveModalOpen(true);
-              }}
+              onClick={() => openDriveHubAt()}
               title="Komarla LiveOps — Back to Drive Hub"
               className="w-8 h-8 rounded-xl bg-slate-950 text-white flex items-center justify-center font-bold text-xs tracking-tight cursor-pointer hover:opacity-90"
             >
               K
             </button>
             <button
-              onClick={() => {
-                if (statusMeta.signedIn) setShowFolderHub(true);
-                else setDriveModalOpen(true);
-              }}
+              onClick={() => openDriveHubAt(activeDriveCrumbs)}
               title="Drive Folders Hub"
               className="liquid-pill w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer hover:scale-105 transition"
             >
@@ -858,7 +903,20 @@ export function LiveOpsApp() {
         <div className="flex-1 flex flex-col gap-3 min-w-0">
           {/* Slim M4 Context Header */}
           <header className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs no-print">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              {activeWb.googleFileId &&
+                activeDriveCrumbs.map((crumb, idx) => (
+                  <React.Fragment key={`${crumb.id}-${idx}`}>
+                    <button
+                      onClick={() => openDriveHubAt(activeDriveCrumbs.slice(0, idx + 1))}
+                      title={`Open ${crumb.name} in Drive Hub`}
+                      className="liquid-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition truncate max-w-[160px]"
+                    >
+                      {crumb.name}
+                    </button>
+                    <span className="text-[var(--muted-foreground)]">/</span>
+                  </React.Fragment>
+                ))}
               {renamingWb ? (
                 <input
                   autoFocus

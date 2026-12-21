@@ -106,7 +106,7 @@ interface DriveAndSettingsModalProps {
   onClose: () => void;
   onSelectWorkbook: (id: string) => void;
   onOpenNewSheet: () => void;
-  onWorkbookReady: (wb: WorkbookDTO) => Promise<void>;
+  onWorkbookReady: (wb: WorkbookDTO, location?: { id: string; name: string }[]) => Promise<void>;
   onUploadFile?: (e: React.ChangeEvent<HTMLInputElement>) => Promise<void>;
   onSaveGeminiKey: (key: string | null) => Promise<void>;
 }
@@ -147,8 +147,8 @@ export function DriveAndSettingsModal({
           googleConnected={googleConnected}
           googleOAuthConfigured={googleOAuthConfigured}
           googleEmail={googleEmail}
-          onWorkbookReady={async (wb) => {
-            await onWorkbookReady(wb);
+          onWorkbookReady={async (wb, location) => {
+            await onWorkbookReady(wb, location);
             onClose();
           }}
         />

@@ -27,7 +27,8 @@ interface DriveExplorerProps {
   googleConnected: boolean;
   googleOAuthConfigured: boolean;
   googleEmail: string | null;
-  onWorkbookReady: (wb: WorkbookDTO) => void;
+  initialBreadcrumb?: { id: string; name: string }[];
+  onWorkbookReady: (wb: WorkbookDTO, location?: { id: string; name: string }[]) => void;
   compact?: boolean;
 }
 
@@ -35,14 +36,17 @@ export function DriveExplorer({
   googleConnected,
   googleOAuthConfigured,
   googleEmail,
+  initialBreadcrumb,
   onWorkbookReady,
   compact = false,
 }: DriveExplorerProps) {
   const [folders, setFolders] = useState<DriveFolderItem[]>([]);
   const [files, setFiles] = useState<DriveFileItem[]>([]);
-  const [breadcrumb, setBreadcrumb] = useState<{ id: string; name: string }[]>([
-    { id: "root", name: "My Drive" },
-  ]);
+  const [breadcrumb, setBreadcrumb] = useState<{ id: string; name: string }[]>(() =>
+    initialBreadcrumb && initialBreadcrumb.length > 0
+      ? initialBreadcrumb
+      : [{ id: "root", name: "My Drive" }]
+  );
   const [loading, setLoading] = useState(false);
   const [busyMsg, setBusyMsg] = useState<string>("");
   const [errMsg, setErrMsg] = useState<string>("");
@@ -151,7 +155,7 @@ export function DriveExplorer({
       if (!res.ok) throw new Error(data.error || "Failed to create sheet");
       setNewSheetName("");
       setShowNewSheet(false);
-      if (data.workbook) onWorkbookReady(data.workbook);
+      if (data.workbook) onWorkbookReady(data.workbook, breadcrumb);
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : "Failed to create Google Sheet");
     } finally {
@@ -189,7 +193,7 @@ export function DriveExplorer({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Excel import to Drive failed");
-      if (data.workbook) onWorkbookReady(data.workbook);
+      if (data.workbook) onWorkbookReady(data.workbook, breadcrumb);
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : "Import failed");
     } finally {
@@ -212,7 +216,13 @@ export function DriveExplorer({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not open file");
-      if (data.workbook) onWorkbookReady(data.workbook);
+      if (data.workbook) {
+        const locationPath =
+          f.folderId && f.folderId !== currentFolderId && f.folderName && f.folderName !== "My Drive"
+            ? [...breadcrumb, { id: f.folderId, name: f.folderName }]
+            : breadcrumb;
+        onWorkbookReady(data.workbook, locationPath);
+      }
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : "Failed to open Drive file");
     } finally {
@@ -239,7 +249,7 @@ export function DriveExplorer({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not link Google Sheet");
       setSheetUrlInput("");
-      if (data.workbook) onWorkbookReady(data.workbook);
+      if (data.workbook) onWorkbookReady(data.workbook, [{ id: "root", name: "My Drive" }]);
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : "Failed to connect Google Sheet URL");
     } finally {
