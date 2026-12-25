@@ -150,22 +150,14 @@ export function ReportStudio({
 
   const addMinimalGraph = () => {
     if (!setMinimalGraphs) return;
-    const numCol =
-      visibleCols.find((c) => c.type === "num" && !/sl|serial/i.test(c.label)) ||
-      visibleCols.find((c) => c.type === "num");
-    const catCol =
-      visibleCols.find((c) => c.type === "char") ||
-      visibleCols.find((c) => c.type === "date") ||
-      visibleCols[0];
-    const spanPair = getDefaultSpanKeys(visibleCols);
     const nextGraph: MinimalGraphState = {
       id: `graph_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       open: true,
-      xKey: catCol?.key || "",
-      yKey: numCol?.key || "__count__",
-      spanStartKey: spanPair.startKey,
-      spanEndKey: spanPair.endKey,
-      spanLabelKey: catCol?.key || "",
+      xKey: "",
+      yKey: "",
+      spanStartKey: "",
+      spanEndKey: "",
+      spanLabelKey: "",
       chartType: "bar",
       groupMode: "rows",
       spanView: "range_xy",

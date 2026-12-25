@@ -202,7 +202,7 @@ function AxisDropOrTypeInput({
           className="w-24 bg-transparent font-semibold text-[11px] focus:outline-none"
         />
       </div>
-      {editing && (
+      {editing && query.trim().length > 0 && (
         <div className="absolute left-0 top-full mt-1 z-30 bg-[var(--card)] border border-[var(--border)] rounded-lg shadow-lg p-1.5 flex flex-wrap gap-1 min-w-[200px]">
           {matches.length === 0 ? (
             <span className="text-[10px] text-[var(--muted-foreground)] px-1">
@@ -1090,22 +1090,24 @@ export function MinimalGraphSection({
     [visibleCols, rows]
   );
 
-  const xCol = visibleCols.find((c) => c.key === graph.xKey) || visibleCols[0];
-  const yKey = graph.yKey || numCols[0]?.key || "__count__";
+  const xCol = visibleCols.find((c) => c.key === graph.xKey);
+  const yKey = graph.yKey || "";
   const yCol =
     numCols.find((c) => c.key === yKey) ||
-    (yKey !== "__count__" && yKey !== "__span__"
+    (yKey && yKey !== "__count__" && yKey !== "__span__"
       ? visibleCols.find((c) => c.key === yKey)
       : undefined);
   const yLabel =
-    yKey === "__count__"
+    !yKey
+      ? ""
+      : yKey === "__count__"
       ? "Row Count"
       : yKey === "__span__"
       ? "Span (Days)"
-      : yCol?.label || "Row Count";
+      : yCol?.label || "";
 
-  const spanStartKey = graph.spanStartKey || spanPair.startKey;
-  const spanEndKey = graph.spanEndKey || spanPair.endKey;
+  const spanStartKey = graph.spanStartKey || "";
+  const spanEndKey = graph.spanEndKey || "";
   const spanStartCol = visibleCols.find((c) => c.key === spanStartKey);
   const spanEndCol = visibleCols.find((c) => c.key === spanEndKey);
   const spanLabelCol =
@@ -1147,7 +1149,8 @@ export function MinimalGraphSection({
   const spanView = graph.spanView === "gantt" ? "gantt" : "range_xy";
 
   const spanItems = useMemo<SpanBarItem[]>(() => {
-    if (chartType !== "timespan") return [];
+    if (chartType !== "timespan" || !spanStartCol || !spanEndCol) return [];
+    if (spanView === "range_xy" && !yKey) return [];
     const out: SpanBarItem[] = [];
     for (const { row, idx0 } of indexedFiltered) {
       const sp = computeRowSpan(row, spanStartCol?.key || "", spanEndCol?.key || "");
@@ -1180,7 +1183,7 @@ export function MinimalGraphSection({
       out.sort((a, b) => b.days - a.days || a.rowIdx0 - b.rowIdx0);
     }
     return out;
-  }, [chartType, spanSort, indexedFiltered, spanStartCol, spanEndCol, spanLabelCol, yKey, yCol]);
+  }, [chartType, spanView, spanSort, indexedFiltered, spanStartCol, spanEndCol, spanLabelCol, yKey, yCol]);
 
   const maxSpanItem = useMemo(() => {
     if (spanItems.length === 0) return null;
@@ -1199,7 +1202,7 @@ export function MinimalGraphSection({
   }, [spanItems, spanView]);
 
   const xyPoints = useMemo<PlotPoint[]>(() => {
-    if (chartType === "timespan" || !xCol) return [];
+    if (chartType === "timespan" || !xCol || !yKey) return [];
 
     const valForRow = (row: SheetRow): number | null => {
       if (yKey === "__count__") return 1;
@@ -1289,6 +1292,9 @@ export function MinimalGraphSection({
     }[] = [];
 
     if (chartType === "timespan") {
+      if (!spanStartCol || !spanEndCol || (spanView === "range_xy" && !yKey)) {
+        return badges;
+      }
       if (maxSpanItem) {
         badges.push({
           id: "span_max",
@@ -1384,7 +1390,7 @@ export function MinimalGraphSection({
     }
 
     // Fallback plot peak/min if neither axis was explicitly numeric (e.g. Count)
-    if (badges.length === 0 && xyPoints.length > 0) {
+    if (badges.length === 0 && xyPoints.length > 0 && xCol && yKey) {
       let best: { rowIdx0: number; val: number } | null = null;
       let lowest: { rowIdx0: number; val: number } | null = null;
       for (const p of xyPoints) {
@@ -1415,18 +1421,24 @@ export function MinimalGraphSection({
     return badges;
   }, [chartType, spanItems.length, maxSpanItem, minSpanItem, yCol, yKey, yLabel, xCol, indexedFiltered, spanPair, xyPoints]);
 
-  const summaryBadge =
+  const hasRequiredAxes =
     chartType === "timespan"
-      ? `Avg ${
-          spanItems.length
-            ? Math.round(
-                spanItems.reduce((s, it) => s + it.days, 0) / spanItems.length
-              )
-            : 0
-        }d • ${spanItems.length} spans`
-      : `${formatStatVal(xyPoints.reduce((s, p) => s + p.value, 0))} • ${
-          indexedFiltered.length
-        } rows`;
+      ? Boolean(spanStartCol && spanEndCol && (spanView !== "range_xy" || yKey))
+      : Boolean(xCol && yKey);
+
+  const summaryBadge = !hasRequiredAxes
+    ? "Pick axes"
+    : chartType === "timespan"
+    ? `Avg ${
+        spanItems.length
+          ? Math.round(
+              spanItems.reduce((s, it) => s + it.days, 0) / spanItems.length
+            )
+          : 0
+      }d • ${spanItems.length} spans`
+    : `${formatStatVal(xyPoints.reduce((s, p) => s + p.value, 0))} • ${
+        indexedFiltered.length
+      } rows`;
 
   const updateAxisCol = (slot: GraphAxisSlot, colKey: string) => {
     setPickingAxis(null);
@@ -1726,7 +1738,13 @@ export function MinimalGraphSection({
         data-pdf-graph-svg="1"
         className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-2.5"
       >
-        {chartType === "timespan" ? (
+        {!hasRequiredAxes ? (
+          <div className="py-8 text-center text-[11px] text-[var(--muted-foreground)]">
+            {chartType === "timespan"
+              ? "Type, drag, or click From Date, To Date, and Y column names above to plot this graph."
+              : "Type, drag, or click X and Y column names above to plot this graph."}
+          </div>
+        ) : chartType === "timespan" ? (
           spanView === "gantt" ? (
             <SvgTimespanPlot
               spans={spanItems}
