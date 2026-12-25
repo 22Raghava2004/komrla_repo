@@ -261,17 +261,19 @@ function SvgBarPlot({
       </div>
     );
   }
-  const padL = 62,
-    padR = 22,
+  const padL = 64,
+    padR = 56,
     padT = 26,
     padB = 56,
-    H = 212;
-  const W = Math.max(520, padL + padR + points.length * 48);
+    H = 216;
+  const W = Math.max(540, padL + padR + points.length * 48);
   const plotW = W - padL - padR,
     plotH = H - padT - padB;
   const maxVal = Math.max(...points.map((d) => Math.max(0, d.value)), 1);
+  const avgVal = points.reduce((s, d) => s + Math.max(0, d.value), 0) / points.length;
+  const avgY = padT + plotH - (avgVal / maxVal) * plotH;
   const step = plotW / points.length;
-  const barW = Math.max(14, Math.min(34, step * 0.64));
+  const barW = Math.max(14, Math.min(28, step * 0.56));
 
   return (
     <div className="w-full overflow-x-auto pb-1">
@@ -309,24 +311,46 @@ function SvgBarPlot({
           x2={W - padR}
           y2={padT + plotH / 2}
           stroke="currentColor"
-          strokeOpacity={0.08}
+          strokeOpacity={0.1}
           strokeDasharray="3 3"
         />
+        <line
+          x1={padL}
+          y1={avgY}
+          x2={W - padR}
+          y2={avgY}
+          stroke="currentColor"
+          strokeOpacity={0.45}
+          strokeDasharray="4 3"
+        />
+        <text
+          x={W - padR + 5}
+          y={avgY + 3}
+          textAnchor="start"
+          fontSize="8"
+          fontWeight="600"
+          fill="currentColor"
+          opacity={0.7}
+        >
+          Avg {formatStatVal(avgVal)}
+        </text>
         <line
           x1={padL}
           y1={padT + plotH}
           x2={W - padR}
           y2={padT + plotH}
           stroke="currentColor"
-          strokeOpacity={0.18}
+          strokeOpacity={0.48}
+          strokeWidth={1.5}
         />
         <line
           x1={padL}
-          y1={padT}
+          y1={padT - 4}
           x2={padL}
           y2={padT + plotH}
           stroke="currentColor"
-          strokeOpacity={0.18}
+          strokeOpacity={0.48}
+          strokeWidth={1.5}
         />
         <text x={padL - 6} y={padT + 8} textAnchor="end" fontSize="9" fill="currentColor" opacity={0.55}>
           {formatStatVal(maxVal)}
@@ -349,12 +373,12 @@ function SvgBarPlot({
           const x = padL + i * step + (step - barW) / 2;
           const y = padT + plotH - bh;
           const fill = d.isPinned
-            ? "var(--warn)"
+            ? "#d97706"
             : d.isMax
-            ? "var(--chart-3)"
+            ? "#059669"
             : d.isMin
-            ? "var(--chart-4)"
-            : "var(--chart-1)";
+            ? "#8b5cf6"
+            : "#3b82f6";
           return (
             <g
               key={`${d.label}_${i}`}
@@ -367,9 +391,9 @@ function SvgBarPlot({
                 y={y}
                 width={barW}
                 height={bh}
-                rx={4}
+                rx={6}
                 fill={fill}
-                fillOpacity={d.isPinned ? 1 : 0.88}
+                fillOpacity={d.isPinned ? 1 : 0.9}
                 stroke={d.isPinned ? "var(--foreground)" : "none"}
                 strokeWidth={d.isPinned ? 1.6 : 0}
               />
@@ -421,15 +445,17 @@ function SvgLinePlot({
       />
     );
   }
-  const padL = 62,
-    padR = 22,
+  const padL = 64,
+    padR = 56,
     padT = 24,
     padB = 56,
-    H = 212;
-  const W = Math.max(520, padL + padR + points.length * 48);
+    H = 216;
+  const W = Math.max(540, padL + padR + points.length * 48);
   const plotW = W - padL - padR,
     plotH = H - padT - padB;
   const maxVal = Math.max(...points.map((d) => Math.max(0, d.value)), 1);
+  const avgVal = points.reduce((s, d) => s + Math.max(0, d.value), 0) / points.length;
+  const avgY = padT + plotH - (avgVal / maxVal) * plotH;
   const pts = points.map((d, i) => ({
     ...d,
     x: padL + (i / Math.max(1, points.length - 1)) * plotW,
@@ -478,24 +504,46 @@ function SvgLinePlot({
           x2={W - padR}
           y2={padT + plotH / 2}
           stroke="currentColor"
-          strokeOpacity={0.08}
+          strokeOpacity={0.1}
           strokeDasharray="3 3"
         />
+        <line
+          x1={padL}
+          y1={avgY}
+          x2={W - padR}
+          y2={avgY}
+          stroke="currentColor"
+          strokeOpacity={0.45}
+          strokeDasharray="4 3"
+        />
+        <text
+          x={W - padR + 5}
+          y={avgY + 3}
+          textAnchor="start"
+          fontSize="8"
+          fontWeight="600"
+          fill="currentColor"
+          opacity={0.7}
+        >
+          Avg {formatStatVal(avgVal)}
+        </text>
         <line
           x1={padL}
           y1={padT + plotH}
           x2={W - padR}
           y2={padT + plotH}
           stroke="currentColor"
-          strokeOpacity={0.18}
+          strokeOpacity={0.48}
+          strokeWidth={1.5}
         />
         <line
           x1={padL}
-          y1={padT}
+          y1={padT - 4}
           x2={padL}
           y2={padT + plotH}
           stroke="currentColor"
-          strokeOpacity={0.18}
+          strokeOpacity={0.48}
+          strokeWidth={1.5}
         />
         <text x={padL - 6} y={padT + 8} textAnchor="end" fontSize="9" fill="currentColor" opacity={0.55}>
           {formatStatVal(maxVal)}
@@ -513,11 +561,11 @@ function SvgLinePlot({
         <text x={padL - 6} y={padT + plotH} textAnchor="end" fontSize="9" fill="currentColor" opacity={0.55}>
           0
         </text>
-        <path d={areaPath} fill="var(--chart-2)" fillOpacity={0.12} />
+        <path d={areaPath} fill="#3b82f6" fillOpacity={0.12} />
         <path
           d={linePath}
           fill="none"
-          stroke="var(--chart-2)"
+          stroke="#3b82f6"
           strokeWidth={2.5}
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -535,12 +583,12 @@ function SvgLinePlot({
               r={p.isPinned ? 6 : p.isMax || p.isMin ? 5 : 4}
               fill={
                 p.isPinned
-                  ? "var(--warn)"
+                  ? "#d97706"
                   : p.isMax
-                  ? "var(--chart-3)"
+                  ? "#059669"
                   : p.isMin
-                  ? "var(--chart-4)"
-                  : "var(--chart-2)"
+                  ? "#8b5cf6"
+                  : "#3b82f6"
               }
               stroke="#ffffff"
               strokeWidth={1.6}
@@ -598,17 +646,19 @@ function SvgRangeVsYChart({
       </div>
     );
   }
-  const padL = 62,
-    padR = 26,
+  const padL = 64,
+    padR = 58,
     padT = 26,
     padB = 64,
     H = 242;
-  const W = Math.max(540, padL + padR + spans.length * 76);
+  const W = Math.max(560, padL + padR + spans.length * 76);
   const plotW = W - padL - padR,
     plotH = H - padT - padB;
   const maxVal = Math.max(...spans.map((s) => Math.max(0, s.yVal)), 1);
+  const avgVal = spans.reduce((s, d) => s + Math.max(0, d.yVal), 0) / spans.length;
+  const avgY = padT + plotH - (avgVal / maxVal) * plotH;
   const step = plotW / spans.length;
-  const barW = 30;
+  const barW = 26;
 
   const fmtShort = (iso: string) => {
     const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -667,17 +717,38 @@ function SvgRangeVsYChart({
           x2={W - padR}
           y2={padT + plotH / 2}
           stroke="currentColor"
-          strokeOpacity={0.08}
+          strokeOpacity={0.1}
           strokeDasharray="3 3"
         />
-        <line x1={padL} y1={padT} x2={padL} y2={padT + plotH} stroke="currentColor" strokeOpacity={0.2} />
+        <line
+          x1={padL}
+          y1={avgY}
+          x2={W - padR}
+          y2={avgY}
+          stroke="currentColor"
+          strokeOpacity={0.45}
+          strokeDasharray="4 3"
+        />
+        <text
+          x={W - padR + 5}
+          y={avgY + 3}
+          textAnchor="start"
+          fontSize="8"
+          fontWeight="600"
+          fill="currentColor"
+          opacity={0.7}
+        >
+          Avg {formatStatVal(avgVal)}
+        </text>
+        <line x1={padL} y1={padT - 4} x2={padL} y2={padT + plotH} stroke="currentColor" strokeOpacity={0.48} strokeWidth={1.5} />
         <line
           x1={padL}
           y1={padT + plotH}
           x2={W - padR}
           y2={padT + plotH}
           stroke="currentColor"
-          strokeOpacity={0.2}
+          strokeOpacity={0.48}
+          strokeWidth={1.5}
         />
         {spans.map((it, idx) => {
           const bh = Math.max(4, (Math.max(0, it.yVal) / maxVal) * plotH);
@@ -685,12 +756,12 @@ function SvgRangeVsYChart({
           const y = padT + plotH - bh;
           const isPinned = pinnedRowIdx === it.rowIdx0;
           const fill = isPinned
-            ? "var(--warn)"
+            ? "#d97706"
             : it.isMax
-            ? "var(--chart-3)"
+            ? "#059669"
             : it.isMin
-            ? "var(--chart-4)"
-            : "var(--chart-1)";
+            ? "#8b5cf6"
+            : "#3b82f6";
           const dateRangeTxt = `${fmtShort(it.startIso)}→${fmtShort(it.endIso)}`;
           return (
             <g
@@ -843,12 +914,12 @@ function SvgTimespanPlot({
             const isMax = maxDays > 0 && it.days === maxDays;
             const isMin = it.days === minDays && maxDays !== minDays;
             const barFill = isPinned
-              ? "var(--warn)"
+              ? "#d97706"
               : isMax
-              ? "var(--chart-3)"
+              ? "#059669"
               : isMin
-              ? "var(--chart-4)"
-              : "var(--chart-1)";
+              ? "#8b5cf6"
+              : "#3b82f6";
             return (
               <g
                 key={`${it.rowIdx0}_${idx}`}
@@ -980,12 +1051,12 @@ function SvgTimespanPlot({
           const isMax = maxDays > 0 && it.days === maxDays;
           const isMin = it.days === minDays && maxDays !== minDays;
           const barFill = isPinned
-            ? "var(--warn)"
+            ? "#d97706"
             : isMax
-            ? "var(--chart-3)"
+            ? "#059669"
             : isMin
-            ? "var(--chart-4)"
-            : "var(--chart-1)";
+            ? "#8b5cf6"
+            : "#3b82f6";
           return (
             <g
               key={`${it.rowIdx0}_${idx}`}
@@ -1486,29 +1557,138 @@ export function MinimalGraphSection({
     });
   };
 
+  const totalNumericText = !hasRequiredAxes
+    ? "—"
+    : chartType === "timespan"
+    ? `${
+        spanView === "range_xy"
+          ? formatStatVal(spanItems.reduce((s, it) => s + it.yVal, 0))
+          : `${Math.round(
+              spanItems.length
+                ? spanItems.reduce((s, it) => s + it.days, 0) / spanItems.length
+                : 0
+            )}d avg`
+      }`
+    : formatStatVal(xyPoints.reduce((s, p) => s + p.value, 0));
+
+  const primaryMaxBadge = axisMinMaxBadges.find((b) => b.kind === "max") || null;
+  const primaryMinBadge = axisMinMaxBadges.find((b) => b.kind === "min") || null;
+
   return (
     <div
       data-pdf-section="graph"
       data-pdf-graph-title={
         chartType === "timespan"
-          ? `${graphNumber ? `GRAPH ${graphNumber}` : "GRAPH"}: ${spanStartCol?.label || "From"} → ${spanEndCol?.label || "To"} × ${yLabel} (${summaryBadge})`
-          : `${graphNumber ? `GRAPH ${graphNumber}` : "GRAPH"}: ${xCol?.label || "X"} × ${yLabel} (${summaryBadge})`
+          ? `${graphNumber ? `GRAPH ${graphNumber}` : "GRAPH"}: ${spanStartCol?.label || "From"} → ${spanEndCol?.label || "To"} × ${yLabel || "Metric"} (${summaryBadge})`
+          : `${graphNumber ? `GRAPH ${graphNumber}` : "GRAPH"}: ${xCol?.label || "X"} × ${yLabel || "Y"} (${summaryBadge})`
       }
-      className="rounded-xl border border-[var(--primary)]/35 bg-[var(--background)]/70 p-3 space-y-2.5"
+      className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-3 shadow-sm"
     >
-      {/* Header: Drag/Drop or Type Auto-Complete Axes + Bar/Line/Timespan */}
+      {/* Top Bento KPI Tiles + Chart Type + Close */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+        <div className="rounded-xl bg-[var(--background)]/80 border border-[var(--border)] p-2.5">
+          <div className="text-[10px] text-[var(--muted-foreground)] uppercase font-semibold">
+            {graphNumber ? `Graph ${graphNumber}` : "Graph"} • Total ({indexedFiltered.length} rows)
+          </div>
+          <div className="text-base font-bold font-mono mt-0.5 truncate">
+            {totalNumericText}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={!primaryMaxBadge}
+          onClick={() => primaryMaxBadge && onJumpToRow(primaryMaxBadge.rowIdx0)}
+          title={
+            primaryMaxBadge
+              ? `Maximum ${primaryMaxBadge.axisTag} — click to highlight / unhighlight Row ${primaryMaxBadge.rowIdx0 + 1}`
+              : "Select axes to see Max row"
+          }
+          className={`text-left rounded-xl border p-2.5 transition ${
+            primaryMaxBadge
+              ? pinnedRowIdx === primaryMaxBadge.rowIdx0
+                ? "border-[var(--foreground)] bg-[var(--warn)]/20 ring-1 ring-[var(--warn)] cursor-pointer"
+                : "bg-[var(--success)]/10 border-[var(--success)]/35 hover:border-[var(--success)] cursor-pointer"
+              : "bg-[var(--background)]/50 border-[var(--border)] opacity-60"
+          }`}
+        >
+          <div className="text-[10px] text-[var(--success)] uppercase font-semibold">
+            Max (Click Row)
+          </div>
+          <div className="text-sm font-bold font-mono mt-0.5 truncate">
+            {primaryMaxBadge ? primaryMaxBadge.label : "—"}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          disabled={!primaryMinBadge}
+          onClick={() => primaryMinBadge && onJumpToRow(primaryMinBadge.rowIdx0)}
+          title={
+            primaryMinBadge
+              ? `Minimum ${primaryMinBadge.axisTag} — click to highlight / unhighlight Row ${primaryMinBadge.rowIdx0 + 1}`
+              : "Select axes to see Min row"
+          }
+          className={`text-left rounded-xl border p-2.5 transition ${
+            primaryMinBadge
+              ? pinnedRowIdx === primaryMinBadge.rowIdx0
+                ? "border-[var(--foreground)] bg-[var(--warn)]/20 ring-1 ring-[var(--warn)] cursor-pointer"
+                : "bg-[var(--chart-4)]/10 border-[var(--chart-4)]/35 hover:border-[var(--chart-4)] cursor-pointer"
+              : "bg-[var(--background)]/50 border-[var(--border)] opacity-60"
+          }`}
+        >
+          <div className="text-[10px] uppercase font-semibold" style={{ color: "var(--chart-4)" }}>
+            Min (Click Row)
+          </div>
+          <div className="text-sm font-bold font-mono mt-0.5 truncate">
+            {primaryMinBadge ? primaryMinBadge.label : "—"}
+          </div>
+        </button>
+
+        <div className="rounded-xl bg-[var(--background)]/80 border border-[var(--border)] p-2 flex flex-col justify-between no-print">
+          <div className="flex items-center justify-between text-[10px] text-[var(--muted-foreground)] uppercase font-semibold">
+            <span>Chart Type</span>
+            <button
+              type="button"
+              onClick={() => {
+                setPickingAxis(null);
+                onChangeGraph(null);
+              }}
+              title="Close graph"
+              className="px-1 text-xs text-[var(--muted-foreground)] hover:text-[var(--error)] cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="flex gap-1 text-[10px] mt-1">
+            {(["bar", "line", "timespan"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => onChangeGraph({ ...graph, chartType: mode })}
+                className={`flex-1 py-1 rounded-md font-semibold cursor-pointer capitalize ${
+                  chartType === mode
+                    ? "bg-[var(--primary)] text-[var(--primary-foreground)]"
+                    : "bg-[var(--card)] border border-[var(--border)]"
+                }`}
+              >
+                {mode === "timespan" ? "Span" : mode}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Axis Inputs Row (Empty until typed / dragged / picked) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] min-w-0">
-          <span className="px-1.5 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] text-[10px] font-bold">
-            {graphNumber ? `GRAPH ${graphNumber}` : "GRAPH"}
-          </span>
           {chartType === "timespan" ? (
             <>
               <AxisDropOrTypeInput
                 slot="start"
                 prefix="From"
                 displayLabel={spanStartCol?.label || ""}
-                placeholder="From date..."
+                placeholder="Type from date..."
                 visibleCols={visibleCols}
                 hasSpanPair={hasSpanPair}
                 isArmed={pickingAxis === "start"}
@@ -1522,7 +1702,7 @@ export function MinimalGraphSection({
                 slot="end"
                 prefix="To"
                 displayLabel={spanEndCol?.label || ""}
-                placeholder="To date..."
+                placeholder="Type to date..."
                 visibleCols={visibleCols}
                 hasSpanPair={hasSpanPair}
                 isArmed={pickingAxis === "end"}
@@ -1536,7 +1716,7 @@ export function MinimalGraphSection({
                 slot="y"
                 prefix="Y"
                 displayLabel={yLabel}
-                placeholder="Production / Metric..."
+                placeholder="Type Y metric..."
                 visibleCols={visibleCols}
                 hasSpanPair={hasSpanPair}
                 isArmed={pickingAxis === "y"}
@@ -1552,7 +1732,7 @@ export function MinimalGraphSection({
                 slot="x"
                 prefix="X"
                 displayLabel={xCol?.label || ""}
-                placeholder="Drag/type X..."
+                placeholder="Type X col..."
                 visibleCols={visibleCols}
                 hasSpanPair={hasSpanPair}
                 isArmed={pickingAxis === "x"}
@@ -1566,7 +1746,7 @@ export function MinimalGraphSection({
                 slot="y"
                 prefix="Y"
                 displayLabel={yLabel}
-                placeholder="Drag/type Y..."
+                placeholder="Type Y metric..."
                 visibleCols={visibleCols}
                 hasSpanPair={hasSpanPair}
                 isArmed={pickingAxis === "y"}
@@ -1578,37 +1758,20 @@ export function MinimalGraphSection({
             </>
           )}
         </div>
-
-        <div className="flex items-center gap-1 no-print">
-          <span className="text-[11px] font-mono text-[var(--muted-foreground)] px-1">
-            {summaryBadge}
-          </span>
-          {(["bar", "line", "timespan"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => onChangeGraph({ ...graph, chartType: mode })}
-              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer capitalize ${
-                chartType === mode
-                  ? "bg-[var(--primary)] text-[var(--primary-foreground)]"
-                  : "bg-[var(--card)] border border-[var(--border)]"
-              }`}
-            >
-              {mode === "timespan" ? "Timespan" : mode}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => {
-              setPickingAxis(null);
-              onChangeGraph(null);
-            }}
-            title="Close graph"
-            className="px-1.5 py-0.5 rounded text-xs text-[var(--muted-foreground)] hover:text-[var(--error)] cursor-pointer"
-          >
-            ✕
-          </button>
-        </div>
+        {axisMinMaxBadges.length > 2 && (
+          <div data-pdf-graph-badges="1" className="flex flex-wrap items-center gap-1 no-print">
+            {axisMinMaxBadges.slice(2).map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => onJumpToRow(b.rowIdx0)}
+                className="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] text-[10px] font-semibold cursor-pointer hover:border-[var(--primary)]"
+              >
+                {b.kind === "max" ? "★ Max" : "▼ Min"} ({b.axisTag}): {b.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {pickingAxis && (
@@ -1647,34 +1810,38 @@ export function MinimalGraphSection({
               >
                 Timeline Gantt
               </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeGraph({
+                    ...graph,
+                    spanSort: spanSort === "longest" ? "sheet" : "longest",
+                  })
+                }
+                title="Toggle sorting spans by longest duration first vs sheet row order"
+                className={`px-2 py-0.5 rounded border cursor-pointer ${
+                  spanSort === "longest"
+                    ? "border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)] font-semibold"
+                    : "border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)]"
+                }`}
+              >
+                Longest First
+              </button>
               {spanView === "gantt" && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onChangeGraph({ ...graph, spanSort: "longest" })}
-                    className={`px-2 py-0.5 rounded border cursor-pointer ${
-                      spanSort === "longest"
-                        ? "border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)] font-semibold"
-                        : "border-[var(--border)] bg-[var(--card)]"
-                    }`}
-                  >
-                    Longest First
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeGraph({ ...graph, spanSwapAxes: !graph.spanSwapAxes })
-                    }
-                    title="Interchange Timespan X & Y axes (Horizontal Timeline ↔ Vertical Timeline)"
-                    className={`px-2 py-0.5 rounded border cursor-pointer ${
-                      graph.spanSwapAxes
-                        ? "border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)] font-semibold"
-                        : "border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)]"
-                    }`}
-                  >
-                    ⇄ Swap X/Y Axes
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeGraph({ ...graph, spanSwapAxes: !graph.spanSwapAxes })
+                  }
+                  title="Interchange Timespan X & Y axes (Horizontal Timeline ↔ Vertical Timeline)"
+                  className={`px-2 py-0.5 rounded border cursor-pointer ${
+                    graph.spanSwapAxes
+                      ? "border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)] font-semibold"
+                      : "border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)]"
+                  }`}
+                >
+                  ⇄ Swap X/Y Axes
+                </button>
               )}
             </>
           ) : (

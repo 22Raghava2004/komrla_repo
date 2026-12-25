@@ -470,12 +470,18 @@ export function ReportStudio({
               <button
                 type="button"
                 onClick={addMinimalGraph}
-                title="Create a new graph (add as many graphs as you need)"
-                className="px-2.5 py-1 rounded-lg border border-[var(--primary)]/40 bg-[var(--primary)]/10 text-[var(--primary)] hover:bg-[var(--primary)]/20 text-xs font-semibold cursor-pointer"
+                title="Create a new Bento graph (supports multiple independent graphs)"
+                className="px-3 py-1 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
               >
-                {minimalGraphs.length > 0
-                  ? `📊 + Add Graph (${minimalGraphs.length})`
-                  : "📊 + Graph"}
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 3v18h18" />
+                  <path d="M8 15v-3M13 15V8M18 15v-6" />
+                </svg>
+                <span>
+                  {minimalGraphs.length > 0
+                    ? `Add Graph (${minimalGraphs.length})`
+                    : "Add Graph"}
+                </span>
               </button>
             )}
             <button
