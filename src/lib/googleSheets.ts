@@ -2,7 +2,9 @@ import { google } from "googleapis";
 import * as XLSX from "xlsx";
 import { prisma } from "@/lib/prisma";
 import { colIdxToLetters } from "@/lib/formulaEngine";
+import { computeFoldersWithSheets } from "@/lib/driveFilter";
 import { normalizeBannerMatrix } from "@/lib/studioEngine";
+import type { SavedLayout } from "@/lib/savedLayouts";
 import type { ColumnDef, ShareConfig, SheetRow, StudioReportState } from "@/types/sheet";
 
 const SCOPES = [
@@ -79,6 +81,7 @@ export interface DriveFolderDTO {
   name: string;
   parentId: string;
   modifiedTime: string;
+  sharedBy?: string;
 }
 
 export interface DriveFileDTO {
@@ -91,12 +94,14 @@ export interface DriveFileDTO {
   folderId: string;
   folderName: string;
   hasSavedReport?: boolean;
+  sharedBy?: string;
 }
 
 export interface DriveReportSidecar {
   version: number;
   sourceFileId: string;
   fileName?: string;
+  lookerStudioUrl?: string;
   updatedAt: string;
   tabsByName: Record<string, StudioReportState>;
 }
@@ -114,6 +119,7 @@ export async function listDriveWorkspace(
 
   const folderId =
     (options?.folderId || "root").replace(/[^a-zA-Z0-9_-]/g, "") || "root";
+  const isSharedRoot = folderId === "sharedWithMe";
   const searchQ = (options?.query || "").trim().replace(/'/g, "");
 
   const fileMimeClause =
@@ -121,33 +127,62 @@ export async function listDriveWorkspace(
 
   const foldersQ = searchQ
     ? `name contains '${searchQ}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+    : isSharedRoot
+    ? `sharedWithMe=true and mimeType='application/vnd.google-apps.folder' and trashed=false`
     : `'${folderId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`;
 
   const filesQ = searchQ
     ? `name contains '${searchQ}' and ${fileMimeClause} and trashed=false`
+    : isSharedRoot
+    ? `sharedWithMe=true and ${fileMimeClause} and trashed=false`
     : `'${folderId}' in parents and ${fileMimeClause} and trashed=false`;
 
-  const [foldersRes, filesRes, reportsRes] = await Promise.all([
-    drive.files.list({
-      q: foldersQ,
-      fields: "files(id, name, parents, modifiedTime)",
-      orderBy: "name",
-      pageSize: 200,
-    }),
-    drive.files.list({
-      q: filesQ,
-      fields: "files(id, name, mimeType, modifiedTime, webViewLink, parents)",
-      orderBy: "modifiedTime desc",
-      pageSize: 200,
-    }),
-    drive.files
-      .list({
-        q: "appProperties has { key='kind' and value='komarla-report' } and trashed=false",
-        fields: "files(id, name, appProperties)",
+  const [foldersRes, filesRes, reportsRes, allFoldersRes, allSheetsRes] =
+    await Promise.all([
+      drive.files.list({
+        q: foldersQ,
+        fields: "files(id, name, parents, modifiedTime, owners(displayName,emailAddress))",
+        orderBy: "name",
         pageSize: 200,
-      })
-      .catch(() => ({ data: { files: [] } })),
-  ]);
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true,
+      }),
+      drive.files.list({
+        q: filesQ,
+        fields: "files(id, name, mimeType, modifiedTime, webViewLink, parents, owners(displayName,emailAddress))",
+        orderBy: isSharedRoot ? "sharedWithMeTime desc, modifiedTime desc" : "modifiedTime desc",
+        pageSize: 200,
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true,
+      }),
+      drive.files
+        .list({
+          q: "appProperties has { key='kind' and value='komarla-report' } and trashed=false",
+          fields: "files(id, name, appProperties)",
+          pageSize: 200,
+          supportsAllDrives: true,
+          includeItemsFromAllDrives: true,
+        })
+        .catch(() => ({ data: { files: [] } })),
+      drive.files
+        .list({
+          q: "mimeType='application/vnd.google-apps.folder' and trashed=false",
+          fields: "files(id, parents)",
+          pageSize: 1000,
+          supportsAllDrives: true,
+          includeItemsFromAllDrives: true,
+        })
+        .catch(() => null),
+      drive.files
+        .list({
+          q: `${fileMimeClause} and trashed=false`,
+          fields: "files(id, parents)",
+          pageSize: 1000,
+          supportsAllDrives: true,
+          includeItemsFromAllDrives: true,
+        })
+        .catch(() => null),
+    ]);
 
   const reportSourceIds = new Set(
     (reportsRes.data.files || [])
@@ -155,13 +190,27 @@ export async function listDriveWorkspace(
       .filter((sid): sid is string => Boolean(sid))
   );
 
+  const validFolderIds =
+    allFoldersRes?.data?.files && allSheetsRes?.data?.files
+      ? computeFoldersWithSheets(
+          allFoldersRes.data.files
+            .filter((f) => Boolean(f.id))
+            .map((f) => ({ id: f.id!, parents: f.parents })),
+          allSheetsRes.data.files.map((s) => ({ parents: s.parents }))
+        )
+      : null;
+
   const folders: DriveFolderDTO[] = (foldersRes.data.files || [])
     .filter((f) => Boolean(f.id && f.name))
+    .filter((f) => !validFolderIds || validFolderIds.has(f.id!))
     .map((f) => ({
       id: f.id!,
       name: f.name!,
       parentId: folderId,
       modifiedTime: f.modifiedTime || "",
+      sharedBy: isSharedRoot
+        ? f.owners?.[0]?.displayName || f.owners?.[0]?.emailAddress || undefined
+        : undefined,
     }));
 
   const files: DriveFileDTO[] = (filesRes.data.files || [])
@@ -176,8 +225,15 @@ export async function listDriveWorkspace(
         modifiedTime: f.modifiedTime || "",
         webViewLink: f.webViewLink || "",
         folderId,
-        folderName: folderId === "root" ? "My Drive" : "Folder",
+        folderName: isSharedRoot
+          ? "Shared with me"
+          : folderId === "root"
+          ? "My Drive"
+          : "Folder",
         hasSavedReport: reportSourceIds.has(f.id!),
+        sharedBy: isSharedRoot
+          ? f.owners?.[0]?.displayName || f.owners?.[0]?.emailAddress || undefined
+          : undefined,
       };
     });
 
@@ -310,6 +366,52 @@ export async function createGoogleSpreadsheetInFolder(params: {
     });
   }
 
+  const reportFolderId = await ensureReportFolder(drive, parentId).catch(() => null);
+  if (reportFolderId) {
+    const starterSidecar: DriveReportSidecar = {
+      version: 1,
+      sourceFileId: spreadsheetId,
+      fileName: `${cleanTitle}.gsheet`,
+      updatedAt: new Date().toISOString(),
+      tabsByName: {},
+    };
+    const reportFileName = `${cleanTitle}.komarla-report.json`;
+    const existing = await findDriveReportSidecarFile(
+      drive,
+      spreadsheetId,
+      reportFileName,
+      reportFolderId
+    ).catch(() => null);
+    if (!existing?.id) {
+      const createdSidecar = await drive.files
+        .create({
+          requestBody: {
+            name: reportFileName,
+            mimeType: "application/json",
+            parents: [reportFolderId],
+            appProperties: {
+              kind: "komarla-report",
+              sourceFileId: spreadsheetId,
+            },
+          },
+          media: {
+            mimeType: "application/json",
+            body: JSON.stringify(starterSidecar, null, 2),
+          },
+          fields: "id",
+          supportsAllDrives: true,
+        })
+        .catch(() => null);
+      if (createdSidecar?.data?.id) {
+        await mirrorSpreadsheetPermissionsToSidecar(
+          drive,
+          spreadsheetId,
+          createdSidecar.data.id
+        ).catch(() => null);
+      }
+    }
+  }
+
   return {
     spreadsheetId,
     fileName: `${cleanTitle}.gsheet`,
@@ -327,9 +429,9 @@ export async function fetchDriveExcelAsTabs(
   const drive = google.drive({ version: "v3", auth });
 
   const [meta, media] = await Promise.all([
-    drive.files.get({ fileId, fields: "name" }),
+    drive.files.get({ fileId, fields: "name", supportsAllDrives: true }),
     drive.files.get(
-      { fileId, alt: "media" },
+      { fileId, alt: "media", supportsAllDrives: true },
       { responseType: "arraybuffer" }
     ),
   ]);
@@ -402,18 +504,70 @@ export async function pushTabToGoogleSheet(params: {
   return { synced: true };
 }
 
+const KOMARLA_REPORTS_FOLDER_NAME = "Komarla Reports";
+
+async function ensureReportFolder(
+  drive: ReturnType<typeof google.drive>,
+  parentFolderId?: string
+): Promise<string | undefined> {
+  const safeParent =
+    parentFolderId && parentFolderId !== "root"
+      ? parentFolderId.replace(/[^a-zA-Z0-9_-]/g, "")
+      : "root";
+  const q = `'${safeParent}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false and (appProperties has { key='kind' and value='komarla-reports-folder' } or name='${KOMARLA_REPORTS_FOLDER_NAME}')`;
+  const listRes = await drive.files.list({
+    q,
+    fields: "files(id, name)",
+    pageSize: 5,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+  });
+  const existingFolder = listRes.data.files?.[0];
+  if (existingFolder?.id) return existingFolder.id;
+
+  const created = await drive.files.create({
+    requestBody: {
+      name: KOMARLA_REPORTS_FOLDER_NAME,
+      mimeType: "application/vnd.google-apps.folder",
+      ...(safeParent !== "root" ? { parents: [safeParent] } : {}),
+      appProperties: { kind: "komarla-reports-folder" },
+    },
+    fields: "id",
+    supportsAllDrives: true,
+  });
+  return created.data.id || undefined;
+}
+
 async function findDriveReportSidecarFile(
   drive: ReturnType<typeof google.drive>,
-  sourceFileId: string
+  sourceFileId: string,
+  fallbackFileName?: string,
+  reportFolderId?: string
 ) {
   const safeId = sourceFileId.replace(/[^a-zA-Z0-9_-]/g, "");
-  if (!safeId) return null;
-  const res = await drive.files.list({
-    q: `appProperties has { key='kind' and value='komarla-report' } and appProperties has { key='sourceFileId' and value='${safeId}' } and trashed=false`,
-    fields: "files(id, name, parents, modifiedTime)",
-    pageSize: 5,
-  });
-  return res.data.files?.[0] || null;
+  if (safeId) {
+    const res = await drive.files.list({
+      q: `appProperties has { key='kind' and value='komarla-report' } and appProperties has { key='sourceFileId' and value='${safeId}' } and trashed=false`,
+      fields: "files(id, name, parents, modifiedTime)",
+      pageSize: 5,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+    });
+    if (res.data.files?.[0]) return res.data.files[0];
+  }
+  if (reportFolderId && fallbackFileName) {
+    const safeFolder = reportFolderId.replace(/[^a-zA-Z0-9_-]/g, "");
+    const safeName = fallbackFileName.replace(/'/g, "");
+    const byName = await drive.files.list({
+      q: `'${safeFolder}' in parents and name='${safeName}' and trashed=false`,
+      fields: "files(id, name, parents, modifiedTime)",
+      pageSize: 5,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+    });
+    if (byName.data.files?.[0]) return byName.data.files[0];
+  }
+  return null;
 }
 
 export async function readDriveReportSidecar(
@@ -427,7 +581,7 @@ export async function readDriveReportSidecar(
   if (!sidecarFile?.id) return null;
 
   const media = await drive.files.get(
-    { fileId: sidecarFile.id, alt: "media" },
+    { fileId: sidecarFile.id, alt: "media", supportsAllDrives: true },
     { responseType: "text" }
   );
   const raw =
@@ -447,42 +601,129 @@ export async function upsertDriveReportSidecar(params: {
   if (!auth) return { saved: false, reason: "Google account not connected" };
   const drive = google.drive({ version: "v3", auth });
 
-  const existing = await findDriveReportSidecarFile(drive, params.sourceFileId);
-  const jsonBody = JSON.stringify(params.sidecar, null, 2);
-
-  if (existing?.id) {
-    await drive.files.update({
-      fileId: existing.id,
-      media: { mimeType: "application/json", body: jsonBody },
-      fields: "id",
-    });
-    return { saved: true, driveFileId: existing.id };
-  }
-
   const srcMeta = await drive.files
-    .get({ fileId: params.sourceFileId, fields: "name, parents" })
+    .get({ fileId: params.sourceFileId, fields: "name, parents", supportsAllDrives: true })
     .catch(() => null);
   const baseTitle = (srcMeta?.data.name || params.fileName || "Sheet").replace(
     /\.(gsheet|xlsx|xls|csv)$/i,
     ""
   );
   const reportFileName = `${baseTitle}.komarla-report.json`;
-  const parents = srcMeta?.data.parents?.length ? srcMeta.data.parents : undefined;
+  const sourceParentId = srcMeta?.data.parents?.[0];
+  const reportFolderId = await ensureReportFolder(drive, sourceParentId).catch(
+    () => sourceParentId
+  );
 
-  const created = await drive.files.create({
-    requestBody: {
-      name: reportFileName,
-      mimeType: "application/json",
-      ...(parents ? { parents } : {}),
-      appProperties: {
-        kind: "komarla-report",
-        sourceFileId: params.sourceFileId,
+  const existing = await findDriveReportSidecarFile(
+    drive,
+    params.sourceFileId,
+    reportFileName,
+    reportFolderId
+  );
+  const jsonBody = JSON.stringify(params.sidecar, null, 2);
+  let targetDriveFileId: string | undefined;
+
+  if (existing?.id) {
+    const oldParent = existing.parents?.[0];
+    const shouldMoveIntoReportFolder = Boolean(
+      reportFolderId && oldParent !== reportFolderId
+    );
+    await drive.files.update({
+      fileId: existing.id,
+      ...(shouldMoveIntoReportFolder
+        ? {
+            addParents: reportFolderId,
+            ...(oldParent ? { removeParents: oldParent } : {}),
+          }
+        : {}),
+      media: { mimeType: "application/json", body: jsonBody },
+      fields: "id",
+      supportsAllDrives: true,
+    });
+    targetDriveFileId = existing.id;
+  } else {
+    const created = await drive.files.create({
+      requestBody: {
+        name: reportFileName,
+        mimeType: "application/json",
+        ...(reportFolderId ? { parents: [reportFolderId] } : {}),
+        appProperties: {
+          kind: "komarla-report",
+          sourceFileId: params.sourceFileId,
+        },
       },
-    },
-    media: { mimeType: "application/json", body: jsonBody },
-    fields: "id",
-  });
-  return { saved: true, driveFileId: created.data.id || undefined };
+      media: { mimeType: "application/json", body: jsonBody },
+      fields: "id",
+      supportsAllDrives: true,
+    });
+    targetDriveFileId = created.data.id || undefined;
+  }
+
+  if (targetDriveFileId) {
+    await mirrorSpreadsheetPermissionsToSidecar(
+      drive,
+      params.sourceFileId,
+      targetDriveFileId
+    ).catch(() => null);
+  }
+  return { saved: true, driveFileId: targetDriveFileId };
+}
+
+async function mirrorSpreadsheetPermissionsToSidecar(
+  drive: ReturnType<typeof google.drive>,
+  sourceFileId: string,
+  sidecarFileId: string
+) {
+  const [srcPermsRes, dstPermsRes] = await Promise.all([
+    drive.permissions.list({
+      fileId: sourceFileId,
+      fields: "permissions(type,role,emailAddress,domain)",
+      supportsAllDrives: true,
+    }),
+    drive.permissions
+      .list({
+        fileId: sidecarFileId,
+        fields: "permissions(type,role,emailAddress,domain)",
+        supportsAllDrives: true,
+      })
+      .catch(() => null),
+  ]);
+  const srcPerms = srcPermsRes.data.permissions || [];
+  const dstPerms = dstPermsRes?.data.permissions || [];
+  const existingKeys = new Set(
+    dstPerms.map(
+      (p) => `${p.type || ""}:${(p.emailAddress || p.domain || "").toLowerCase()}`
+    )
+  );
+
+  for (const p of srcPerms) {
+    if (p.role === "owner") continue;
+    const key = `${p.type || ""}:${(p.emailAddress || p.domain || "").toLowerCase()}`;
+    if (existingKeys.has(key)) continue;
+    const targetRole = p.role === "writer" ? "writer" : "reader";
+    if (p.type === "anyone") {
+      await drive.permissions
+        .create({
+          fileId: sidecarFileId,
+          supportsAllDrives: true,
+          requestBody: { type: "anyone", role: targetRole },
+        })
+        .catch(() => null);
+    } else if ((p.type === "user" || p.type === "group") && p.emailAddress) {
+      await drive.permissions
+        .create({
+          fileId: sidecarFileId,
+          sendNotificationEmail: false,
+          supportsAllDrives: true,
+          requestBody: {
+            type: p.type,
+            emailAddress: p.emailAddress,
+            role: targetRole,
+          },
+        })
+        .catch(() => null);
+    }
+  }
 }
 
 export async function syncShareToGoogleDrive(
@@ -527,5 +768,177 @@ export async function syncShareToGoogleDrive(
     });
   }
 
+  try {
+    const sidecar = await findDriveReportSidecarFile(drive, spreadsheetId);
+    if (sidecar?.id) {
+      await mirrorSpreadsheetPermissionsToSidecar(drive, spreadsheetId, sidecar.id);
+    }
+  } catch {
+    // non-fatal if no sidecar exists yet
+  }
+
   return { synced: true };
+}
+
+export async function addTabToGoogleSheet(params: {
+  userId: string;
+  spreadsheetId: string;
+  tabName: string;
+  columns: ColumnDef[];
+  rows: SheetRow[];
+}): Promise<{ finalTitle: string }> {
+  const auth = await getAuthedGoogleClientForUser(params.userId);
+  if (!auth) throw new Error("Google account not connected.");
+  const sheetsApi = google.sheets({ version: "v4", auth });
+
+  const meta = await sheetsApi.spreadsheets.get({
+    spreadsheetId: params.spreadsheetId,
+    includeGridData: false,
+  });
+  const existingTitles = new Set(
+    (meta.data.sheets || [])
+      .map((s) => s.properties?.title || "")
+      .filter(Boolean)
+  );
+
+  let finalTitle = params.tabName.trim() || "Sheet";
+  let suffix = 2;
+  while (existingTitles.has(finalTitle)) {
+    finalTitle = `${params.tabName.trim() || "Sheet"} (${suffix++})`;
+  }
+
+  await sheetsApi.spreadsheets.batchUpdate({
+    spreadsheetId: params.spreadsheetId,
+    requestBody: {
+      requests: [{ addSheet: { properties: { title: finalTitle } } }],
+    },
+  });
+
+  const visCols = params.columns.filter((c) => !c.virtual);
+  if (visCols.length > 0) {
+    const values = [
+      visCols.map((c) => c.label),
+      ...params.rows.map((r) => visCols.map((c) => r[c.key] ?? "")),
+    ];
+    await sheetsApi.spreadsheets.values.update({
+      spreadsheetId: params.spreadsheetId,
+      range: `'${finalTitle.replace(/'/g, "''")}'!A1`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values },
+    });
+  }
+
+  return { finalTitle };
+}
+
+export async function readDriveLayoutsFile(userId: string): Promise<SavedLayout[]> {
+  const auth = await getAuthedGoogleClientForUser(userId);
+  if (!auth) return [];
+  const drive = google.drive({ version: "v3", auth });
+
+  const res = await drive.files.list({
+    q: "trashed = false and appProperties has { key='kind' and value='komarla-layouts' }",
+    fields: "files(id, name, modifiedTime)",
+    orderBy: "modifiedTime desc",
+    pageSize: 5,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+  });
+  const file = (res.data.files || [])[0];
+  if (!file?.id) return [];
+
+  try {
+    const mediaRes = await drive.files.get(
+      { fileId: file.id, alt: "media", supportsAllDrives: true },
+      { responseType: "json" }
+    );
+    const data = mediaRes.data as { layouts?: SavedLayout[] } | SavedLayout[] | null;
+    if (Array.isArray(data)) return data;
+    if (data && Array.isArray(data.layouts)) return data.layouts;
+  } catch {
+    // ignore malformed or unreadable layouts file
+  }
+  return [];
+}
+
+export async function upsertDriveLayoutsFile(
+  userId: string,
+  layouts: SavedLayout[]
+): Promise<{ saved: boolean; fileId?: string }> {
+  const auth = await getAuthedGoogleClientForUser(userId);
+  if (!auth) return { saved: false };
+  const drive = google.drive({ version: "v3", auth });
+
+  const clean = layouts.filter((l) => !l.builtIn);
+  const jsonBody = JSON.stringify(
+    { version: 1, updatedAt: new Date().toISOString(), layouts: clean },
+    null,
+    2
+  );
+
+  const res = await drive.files.list({
+    q: "trashed = false and appProperties has { key='kind' and value='komarla-layouts' }",
+    fields: "files(id, name)",
+    pageSize: 5,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+  });
+  const existing = (res.data.files || [])[0];
+  if (existing?.id) {
+    await drive.files.update({
+      fileId: existing.id,
+      media: { mimeType: "application/json", body: jsonBody },
+      supportsAllDrives: true,
+    });
+    return { saved: true, fileId: existing.id };
+  }
+
+  const reportFolderId = await ensureReportFolder(drive).catch(() => null);
+  const created = await drive.files.create({
+    requestBody: {
+      name: "komarla-layouts.json",
+      mimeType: "application/json",
+      ...(reportFolderId ? { parents: [reportFolderId] } : {}),
+      appProperties: { kind: "komarla-layouts" },
+    },
+    media: { mimeType: "application/json", body: jsonBody },
+    fields: "id",
+    supportsAllDrives: true,
+  });
+  return { saved: Boolean(created.data.id), fileId: created.data.id || undefined };
+}
+
+export async function deleteTabFromGoogleSheet(params: {
+  userId: string;
+  spreadsheetId: string;
+  tabName: string;
+}): Promise<{ deleted: boolean; notFound?: boolean }> {
+  const auth = await getAuthedGoogleClientForUser(params.userId);
+  if (!auth) throw new Error("Google account not connected.");
+  const sheetsApi = google.sheets({ version: "v4", auth });
+
+  const meta = await sheetsApi.spreadsheets.get({
+    spreadsheetId: params.spreadsheetId,
+    includeGridData: false,
+  });
+  const sheetList = meta.data.sheets || [];
+  const target = sheetList.find(
+    (s) =>
+      (s.properties?.title || "").trim().toLowerCase() ===
+      params.tabName.trim().toLowerCase()
+  );
+  if (!target || target.properties?.sheetId === undefined || target.properties?.sheetId === null) {
+    return { deleted: false, notFound: true };
+  }
+  if (sheetList.length <= 1) {
+    throw new Error("Cannot delete the last remaining sheet tab in Google Sheets.");
+  }
+
+  await sheetsApi.spreadsheets.batchUpdate({
+    spreadsheetId: params.spreadsheetId,
+    requestBody: {
+      requests: [{ deleteSheet: { sheetId: target.properties.sheetId } }],
+    },
+  });
+  return { deleted: true };
 }

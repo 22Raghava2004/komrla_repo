@@ -10,6 +10,7 @@ export interface DriveFolderItem {
   name: string;
   parentId: string;
   modifiedTime?: string;
+  sharedBy?: string;
 }
 
 export interface DriveFileItem {
@@ -22,6 +23,7 @@ export interface DriveFileItem {
   folderId: string;
   folderName: string;
   hasSavedReport?: boolean;
+  sharedBy?: string;
 }
 
 interface DriveExplorerProps {
@@ -106,6 +108,24 @@ export function DriveExplorer({
     });
   };
 
+  const openSharedWithMe = () => {
+    setSearch("");
+    setShowNewFolder(false);
+    setShowNewSheet(false);
+    setBreadcrumb([{ id: "sharedWithMe", name: "Shared with me" }]);
+  };
+
+  const openMyDriveRoot = () => {
+    setSearch("");
+    setShowNewFolder(false);
+    setShowNewSheet(false);
+    setBreadcrumb([{ id: "root", name: "My Drive" }]);
+  };
+
+  const isInSharedArea = breadcrumb[0]?.id === "sharedWithMe";
+  const targetWriteFolderId =
+    currentFolderId === "sharedWithMe" ? "root" : currentFolderId;
+
   const handleCreateFolder = async () => {
     const clean = newFolderName.trim();
     if (!clean) return;
@@ -118,7 +138,7 @@ export function DriveExplorer({
         body: JSON.stringify({
           action: "create_folder",
           name: clean,
-          parentId: currentFolderId,
+          parentId: targetWriteFolderId,
         }),
       });
       const data = await res.json();
@@ -148,7 +168,7 @@ export function DriveExplorer({
         body: JSON.stringify({
           action: "create_sheet",
           fileName: clean,
-          folderId: currentFolderId,
+          folderId: targetWriteFolderId,
           template: newSheetTemplate,
         }),
       });
@@ -188,7 +208,7 @@ export function DriveExplorer({
         body: JSON.stringify({
           action: "import_excel_to_folder",
           fileName: file.name,
-          folderId: currentFolderId,
+          folderId: targetWriteFolderId,
           tabs,
         }),
       });
@@ -448,7 +468,7 @@ export function DriveExplorer({
         </div>
       )}
 
-      {/* Breadcrumbs + Up + Search + Refresh */}
+      {/* Breadcrumbs + My Drive / Shared switch + Up + Search + Refresh */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5 font-bold uppercase tracking-wider text-[var(--muted-foreground)] min-w-0">
           {breadcrumb.map((b, i) => (
@@ -471,7 +491,29 @@ export function DriveExplorer({
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="liquid-pill p-0.5 rounded-full inline-flex items-center gap-0.5">
+            <button
+              onClick={openMyDriveRoot}
+              className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer transition ${
+                !isInSharedArea
+                  ? "bg-slate-950 text-white"
+                  : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+              }`}
+            >
+              My Drive
+            </button>
+            <button
+              onClick={openSharedWithMe}
+              className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer transition ${
+                isInSharedArea
+                  ? "bg-slate-950 text-white"
+                  : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+              }`}
+            >
+              Shared with me
+            </button>
+          </div>
           {breadcrumb.length > 1 && (
             <button
               onClick={() => {
@@ -514,18 +556,44 @@ export function DriveExplorer({
           compact ? "max-h-72" : "max-h-[460px]"
         }`}
       >
-        {/* Folders in Current Location */}
-        {(loading || folders.length > 0) && (
+        {/* Folders in Current Location (includes Shared with me shortcut at My Drive root) */}
+        {(loading || folders.length > 0 || (currentFolderId === "root" && !search.trim())) && (
           <div className="space-y-2">
             <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted-foreground)] px-1">
               {search.trim()
                 ? `Matching Folders (${folders.length})`
+                : isInSharedArea
+                ? `Shared Folders (${folders.length})`
                 : `Folders (${folders.length})`}
             </div>
             {loading ? (
               <div className="text-[var(--muted-foreground)] py-2 px-1">Loading Drive folders...</div>
             ) : (
               <div className={`grid gap-3.5 ${compact ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"}`}>
+                {currentFolderId === "root" && !search.trim() && (
+                  <button
+                    onClick={openSharedWithMe}
+                    className="liquid-card rounded-3xl p-5 text-left space-y-3 hover:scale-[1.015] transition cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between">
+                      <svg className="w-4 h-4 text-[var(--primary)] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                      </svg>
+                      <span className="text-[10px] font-mono text-[var(--primary)] font-semibold">Shared</span>
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-[var(--foreground)] truncate">
+                        Shared with me
+                      </div>
+                      <div className="text-[11px] text-[var(--muted-foreground)] mt-0.5">
+                        Files &amp; folders shared by others →
+                      </div>
+                    </div>
+                  </button>
+                )}
                 {folders.map((folder) => (
                   <button
                     key={folder.id}
@@ -534,14 +602,16 @@ export function DriveExplorer({
                   >
                     <div className="flex items-center justify-between">
                       {FolderSvg}
-                      <span className="text-[10px] font-mono text-[var(--muted-foreground)]">Folder</span>
+                      <span className="text-[10px] font-mono text-[var(--muted-foreground)]">
+                        {folder.sharedBy ? "Shared Folder" : "Folder"}
+                      </span>
                     </div>
                     <div>
                       <div className="text-xs font-bold text-[var(--foreground)] truncate">
                         {folder.name}
                       </div>
-                      <div className="text-[11px] text-[var(--muted-foreground)] mt-0.5">
-                        Click to open →
+                      <div className="text-[11px] text-[var(--muted-foreground)] truncate mt-0.5">
+                        {folder.sharedBy ? `By ${folder.sharedBy} • Open →` : "Click to open →"}
                       </div>
                     </div>
                   </button>
@@ -560,7 +630,13 @@ export function DriveExplorer({
           </div>
           {loading ? null : files.length === 0 ? (
             <div className="text-[var(--muted-foreground)] py-1.5 px-1">
-              No spreadsheets inside {currentFolderName}. Create a <strong>+ Sheet</strong> or <strong>Import</strong> above.
+              {isInSharedArea ? (
+                <>No shared spreadsheets found inside {currentFolderName}.</>
+              ) : (
+                <>
+                  No spreadsheets inside {currentFolderName}. Create a <strong>+ Sheet</strong> or <strong>Import</strong> above.
+                </>
+              )}
             </div>
           ) : (
             <div className={`grid gap-3.5 ${compact ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"}`}>
@@ -586,7 +662,11 @@ export function DriveExplorer({
                         {f.name}
                       </div>
                       <div className="text-[11px] text-[var(--muted-foreground)] truncate mt-0.5">
-                        {modLabel ? `Updated ${modLabel} • Open →` : "Click to open →"}
+                        {f.sharedBy
+                          ? `Shared by ${f.sharedBy} • Open →`
+                          : modLabel
+                          ? `Updated ${modLabel} • Open →`
+                          : "Click to open →"}
                       </div>
                       {f.hasSavedReport && (
                         <div className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--success)]/15 text-[var(--success)] text-[10px] font-semibold">

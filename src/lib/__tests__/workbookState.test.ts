@@ -3,6 +3,7 @@ import {
   hasStudioReportContent,
   mergeWorkbookUpdate,
   mergeWorkbooksRefresh,
+  normalizeStudioGraphs,
   preserveWorkbookActiveTab,
 } from "../workbookState";
 import type { WorkbookDTO } from "../../types/sheet";
@@ -100,5 +101,55 @@ describe("Workbook activeTabId preservation across auto-sync & refresh", () => {
         markedCols: ["costGst"],
       })
     ).toBe(true);
+    expect(
+      hasStudioReportContent({
+        dropCards: [],
+        markedHighlight: null,
+        minimalGraphs: [
+          {
+            id: "g1",
+            open: true,
+            xKey: "item",
+            yKey: "qty",
+            chartType: "bar",
+            filters: [],
+          },
+        ],
+      })
+    ).toBe(true);
+  });
+
+  it("normalizes legacy single minimalGraph and multiple minimalGraphs cleanly", () => {
+    const legacy = normalizeStudioGraphs({
+      dropCards: [],
+      markedHighlight: null,
+      minimalGraph: {
+        open: true,
+        xKey: "vendor",
+        yKey: "amount",
+        chartType: "line",
+        filters: [],
+      },
+    });
+    expect(legacy).toHaveLength(1);
+    expect(legacy[0].id).toBe("graph_1");
+
+    const multi = normalizeStudioGraphs({
+      dropCards: [],
+      markedHighlight: null,
+      minimalGraphs: [
+        { id: "g1", open: true, xKey: "a", yKey: "b", chartType: "bar", filters: [] },
+        { id: "g2", open: true, xKey: "c", yKey: "d", chartType: "timespan", spanSwapAxes: true, filters: [] },
+      ],
+    });
+    expect(multi).toHaveLength(2);
+    expect(multi[1].spanSwapAxes).toBe(true);
+  });
+
+  it("skips tabs marked with pendingDelete when preserving or selecting active tab", () => {
+    const wb = makeWorkbook("tab2");
+    wb.tabs[1].styles = { cellStyles: {}, colHeaderStyles: {}, pendingDelete: true };
+    const next = preserveWorkbookActiveTab(wb, "tab2");
+    expect(next.activeTabId).toBe("tab1");
   });
 });

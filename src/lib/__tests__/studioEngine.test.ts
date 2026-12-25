@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyLayoutToTab,
   autoCollideSimilarValues,
   computeColumnStats,
   doesRowMatchMark,
@@ -9,6 +10,7 @@ import {
   getUniqueValueCounts,
   normalizeBannerMatrix,
   normalizeExistingDateCols,
+  promoteRowToHeaders,
   toIsoDateStr,
 } from "../studioEngine";
 import type { ColumnDef, SheetRow } from "@/types/sheet";
@@ -186,5 +188,75 @@ describe("studioEngine", () => {
     expect(res.cardHitMap.get("c_col")).toBe(1);
     expect(res.criticalRows.has(0)).toBe(true);
     expect(res.criticalRows.has(1)).toBe(false);
+  });
+
+  it("prefers text header rows over wider data rows and detects headerless imports", () => {
+    // Real header has 4 cols while a data row has an extra 5th remark cell
+    const withExtraRemark = [
+      ["DATE", "MATERIAL", "COST+GST", "PROD (MTS)"],
+      ["12/05/2023", "RK Rollers", "12,500", "450", "urgent note"],
+      ["18/06/2024", "Die Set", "8,000", "510"],
+    ];
+    const parsedA = normalizeBannerMatrix(withExtraRemark);
+    expect(parsedA.columns.slice(0, 4).map((c) => c.label)).toEqual([
+      "DATE",
+      "MATERIAL",
+      "COST+GST",
+      "PROD (MTS)",
+    ]);
+    expect(parsedA.rows).toHaveLength(2);
+
+    // Headerless export where row 0 is already a data row
+    const headerless = [
+      ["12/05/2023", "RK Rollers", "12,500", "450"],
+      ["18/06/2024", "Die Set", "8,000", "510"],
+    ];
+    const parsedB = normalizeBannerMatrix(headerless);
+    expect(parsedB.columns.map((c) => c.label)).toEqual(["COL A", "COL B", "COL C", "COL D"]);
+    expect(parsedB.rows).toHaveLength(2);
+    expect(parsedB.columns[0].type).toBe("date");
+    expect(parsedB.rows[0][parsedB.columns[0].key]).toBe("12/05/2023");
+    expect(parsedB.rows[0][parsedB.columns[2].key]).toBe(12500);
+  });
+
+  it("restores mistaken header row as Row 1 when applying a saved layout or promoting rows", () => {
+    const wrongCols: ColumnDef[] = [
+      { key: "col_0", label: "12/05/2023", type: "char" },
+      { key: "col_1", label: "RK Rollers", type: "char" },
+      { key: "col_2", label: "12500", type: "char" },
+    ];
+    const wrongRows: SheetRow[] = [
+      { col_0: "18/06/2024", col_1: "Die Set", col_2: 8000 },
+    ];
+    const targetLayout: ColumnDef[] = [
+      { key: "date", label: "DATE", type: "date" },
+      { key: "material", label: "MATERIAL", type: "char" },
+      { key: "cost", label: "COST+GST", type: "num" },
+    ];
+    const fixed = applyLayoutToTab({
+      currentColumns: wrongCols,
+      currentRows: wrongRows,
+      layoutColumns: targetLayout,
+      restoreCurrentHeadersAsFirstRow: true,
+    });
+    expect(fixed.columns.map((c) => c.label)).toEqual(["DATE", "MATERIAL", "COST+GST"]);
+    expect(fixed.rows).toHaveLength(2);
+    expect(fixed.rows[0]).toEqual({ date: "2023-05-12", material: "RK Rollers", cost: 12500 });
+    expect(fixed.rows[1]).toEqual({ date: "2024-06-18", material: "Die Set", cost: 8000 });
+
+    const promoted = promoteRowToHeaders(
+      [
+        { key: "c0", label: "Banner Title", type: "char" },
+        { key: "c1", label: "COL B", type: "char" },
+      ],
+      [
+        { c0: "DATE", c1: "ITEM" },
+        { c0: "2024-01-01", c1: "Bearing" },
+      ],
+      0
+    );
+    expect(promoted.columns.map((c) => c.label)).toEqual(["DATE", "ITEM"]);
+    expect(promoted.rows).toHaveLength(1);
+    expect(promoted.rows[0].item).toBe("Bearing");
   });
 });

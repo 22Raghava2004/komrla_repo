@@ -20,16 +20,45 @@ export interface CellStyle {
   bold?: boolean;
 }
 
+export interface GraphFilterCard {
+  id: string;
+  colKey: string;
+  scope: "full" | "year";
+  yearFilter: string;
+  searchQuery?: string;
+  selectedVals: string[];
+}
+
+export interface MinimalGraphState {
+  id?: string;
+  title?: string;
+  open: boolean;
+  xKey: string;
+  yKey: string;
+  spanStartKey?: string;
+  spanEndKey?: string;
+  spanLabelKey?: string;
+  chartType: "bar" | "line" | "timespan";
+  groupMode?: "grouped" | "rows" | "monthly";
+  spanSort?: "sheet" | "longest";
+  spanSwapAxes?: boolean;
+  spanView?: "range_xy" | "gantt";
+  filters: GraphFilterCard[];
+}
+
 export interface StudioReportState {
   dropCards: DropCard[];
   markedHighlight: MarkedHighlight | null;
   markedCols?: string[];
+  minimalGraph?: MinimalGraphState | null;
+  minimalGraphs?: MinimalGraphState[];
 }
 
 export interface SheetStyles {
   cellStyles: Record<string, CellStyle>;
   colHeaderStyles: Record<string, CellStyle>;
   studioReport?: StudioReportState;
+  pendingDelete?: boolean;
 }
 
 export interface ChartSuggestion {
@@ -52,6 +81,7 @@ export interface ShareConfig {
   people: SharePerson[];
   generalAccess: "restricted" | "anyone";
   linkRole: "viewer" | "commenter" | "editor";
+  lookerStudioUrl?: string;
 }
 
 export type AccessRole = "owner" | "editor" | "commenter" | "viewer" | null;

@@ -1,6 +1,11 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import {
+  getDefaultSpanKeys,
+  MinimalGraphSection,
+  type GraphAxisSlot,
+} from "@/components/MinimalGraphSection";
 import { parseSheetNum } from "@/lib/formulaEngine";
 import {
   computeColumnStats,
@@ -19,7 +24,13 @@ import {
   type StudioMetricKey,
   type StudioScope,
 } from "@/lib/studioEngine";
-import type { ColumnDataType, ColumnDef, SheetRow, SheetTabDTO } from "@/types/sheet";
+import type {
+  ColumnDataType,
+  ColumnDef,
+  MinimalGraphState,
+  SheetRow,
+  SheetTabDTO,
+} from "@/types/sheet";
 
 const TYPE_BADGES: Record<ColumnDataType, string> = {
   char: "Aa",
@@ -40,6 +51,11 @@ const METRIC_LABELS: Record<StudioMetricKey, string> = {
   count: "Row Count",
 };
 
+export interface GraphAxisPickTarget {
+  graphId: string;
+  slot: GraphAxisSlot;
+}
+
 interface ReportStudioProps {
   tab: SheetTabDTO;
   rows: SheetRow[];
@@ -49,7 +65,16 @@ interface ReportStudioProps {
   setMarkedHighlight: React.Dispatch<React.SetStateAction<MarkedHighlight | null>>;
   markedCols: string[];
   setMarkedCols: React.Dispatch<React.SetStateAction<string[]>>;
+  minimalGraphs?: MinimalGraphState[];
+  setMinimalGraphs?: React.Dispatch<React.SetStateAction<MinimalGraphState[]>>;
+  pickingGraphAxis?: GraphAxisPickTarget | null;
+  setPickingGraphAxis?: React.Dispatch<React.SetStateAction<GraphAxisPickTarget | null>>;
+  pinnedRowIdx?: number | null;
   reportSaveStatus?: string;
+  googleFileId?: string | null;
+  lookerStudioUrl?: string;
+  canEditWb?: boolean;
+  onOpenLookerModal?: () => void;
   cardHitMap: Map<string, number>;
   criticalRowsCount: number;
   hasStockBuyHits: boolean;
@@ -91,7 +116,16 @@ export function ReportStudio({
   setMarkedHighlight,
   markedCols,
   setMarkedCols,
+  minimalGraphs = [],
+  setMinimalGraphs,
+  pickingGraphAxis = null,
+  setPickingGraphAxis,
+  pinnedRowIdx = null,
   reportSaveStatus,
+  googleFileId,
+  lookerStudioUrl,
+  canEditWb = false,
+  onOpenLookerModal,
   cardHitMap,
   criticalRowsCount,
   hasStockBuyHits,
@@ -113,6 +147,32 @@ export function ReportStudio({
     [visibleCols, rows]
   );
   const critCol = useMemo(() => findCriticalColumn(visibleCols), [visibleCols]);
+
+  const addMinimalGraph = () => {
+    if (!setMinimalGraphs) return;
+    const numCol =
+      visibleCols.find((c) => c.type === "num" && !/sl|serial/i.test(c.label)) ||
+      visibleCols.find((c) => c.type === "num");
+    const catCol =
+      visibleCols.find((c) => c.type === "char") ||
+      visibleCols.find((c) => c.type === "date") ||
+      visibleCols[0];
+    const spanPair = getDefaultSpanKeys(visibleCols);
+    const nextGraph: MinimalGraphState = {
+      id: `graph_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      open: true,
+      xKey: catCol?.key || "",
+      yKey: numCol?.key || "__count__",
+      spanStartKey: spanPair.startKey,
+      spanEndKey: spanPair.endKey,
+      spanLabelKey: catCol?.key || "",
+      chartType: "bar",
+      groupMode: "rows",
+      spanView: "range_xy",
+      filters: [],
+    };
+    setMinimalGraphs((prev) => [...prev, nextGraph]);
+  };
 
   const addDroppedCol = (colKey: string) => {
     const col = visibleCols.find((c) => c.key === colKey);
@@ -237,6 +297,7 @@ export function ReportStudio({
 
     return {
       matchCount: matching.length,
+      matching,
       summaries,
     };
   }, [markedHighlight, rows, visibleCols, markedCols]);
@@ -394,7 +455,11 @@ export function ReportStudio({
                 {dropCards.length} card{dropCards.length === 1 ? "" : "s"}
               </span>
             )}
-            {reportSaveStatus && (dropCards.length > 0 || markedHighlight || markedCols.length > 0) && (
+            {reportSaveStatus &&
+              (dropCards.length > 0 ||
+                markedHighlight ||
+                markedCols.length > 0 ||
+                minimalGraphs.length > 0) && (
               <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--success)]/10 border border-[var(--success)]/30 text-[var(--success)] font-medium truncate max-w-[240px]">
                 {reportSaveStatus}
               </span>
@@ -409,18 +474,34 @@ export function ReportStudio({
                 ⚠ Flagged ({criticalRowsCount})
               </button>
             )}
+            {setMinimalGraphs && (
+              <button
+                type="button"
+                onClick={addMinimalGraph}
+                title="Create a new graph (add as many graphs as you need)"
+                className="px-2.5 py-1 rounded-lg border border-[var(--primary)]/40 bg-[var(--primary)]/10 text-[var(--primary)] hover:bg-[var(--primary)]/20 text-xs font-semibold cursor-pointer"
+              >
+                {minimalGraphs.length > 0
+                  ? `📊 + Add Graph (${minimalGraphs.length})`
+                  : "📊 + Graph"}
+              </button>
+            )}
             <button
+              type="button"
               onClick={onPrintReport}
-              className="px-2.5 py-1 rounded-lg border border-[var(--border)] font-medium hover:border-[var(--primary)] cursor-pointer"
+              title="Download this report (filters row, cards row & graphs) as clean landscape PDF"
+              className="px-2.5 py-1 rounded-lg border border-[var(--border)] font-semibold hover:border-[var(--primary)] cursor-pointer"
             >
-              Print
+              ⬇ Download PDF
             </button>
-            {(dropCards.length > 0 || markedHighlight) && (
+            {(dropCards.length > 0 || markedHighlight || minimalGraphs.length > 0) && (
               <button
                 onClick={() => {
                   setDropCards([]);
                   setMarkedHighlight(null);
                   setMarkedCols([]);
+                  setPickingGraphAxis?.(null);
+                  setMinimalGraphs?.([]);
                 }}
                 className="px-2.5 py-1 rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--error)] cursor-pointer"
               >
@@ -431,7 +512,7 @@ export function ReportStudio({
         </div>
 
         {/* Empty State vs Cards Stage */}
-        {dropCards.length === 0 && !markedHighlight ? (
+        {dropCards.length === 0 && !markedHighlight && minimalGraphs.length === 0 ? (
           <div
             className={`flex-1 min-h-[380px] rounded-2xl border-2 border-dashed flex flex-col items-center justify-center text-center p-6 space-y-2 transition-colors ${
               dragOver
@@ -455,9 +536,51 @@ export function ReportStudio({
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto space-y-3">
+            {minimalGraphs.length > 0 &&
+              setMinimalGraphs &&
+              minimalGraphs.map((g, gIdx) => {
+                const gid = g.id || `graph_${gIdx + 1}`;
+                return (
+                  <MinimalGraphSection
+                    key={gid}
+                    graphNumber={gIdx + 1}
+                    visibleCols={visibleCols}
+                    rows={rows}
+                    graph={g}
+                    onChangeGraph={(next) => {
+                      if (!next) {
+                        setPickingGraphAxis?.((cur) =>
+                          cur?.graphId === gid ? null : cur
+                        );
+                        setMinimalGraphs((prev) =>
+                          prev.filter((item, i) => (item.id || `graph_${i + 1}`) !== gid)
+                        );
+                      } else {
+                        setMinimalGraphs((prev) =>
+                          prev.map((item, i) =>
+                            (item.id || `graph_${i + 1}`) === gid ? next : item
+                          )
+                        );
+                      }
+                    }}
+                    pickingAxis={
+                      pickingGraphAxis?.graphId === gid ? pickingGraphAxis.slot : null
+                    }
+                    setPickingAxis={(slot) =>
+                      setPickingGraphAxis?.(slot ? { graphId: gid, slot } : null)
+                    }
+                    pinnedRowIdx={pinnedRowIdx}
+                    onMarkItem={(m) => setMarkedHighlight(m)}
+                    onJumpToRow={onJumpToRow}
+                    onOpenMergeModal={onOpenMergeModal}
+                  />
+                );
+              })}
+
             {/* Separate MARKED REPORT Card at Top — Drop & Check only what you need */}
             {markedHighlight && markedReport && (
               <div
+                data-pdf-section="marked"
                 onDragOver={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -662,9 +785,13 @@ export function ReportStudio({
               </div>
             )}
 
-            {/* 2-Column Cards Grid matching prototype */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+            {/* Report Cards Row (All dropped cards arranged side-by-side in a clean row) */}
+            <div
+              data-pdf-section="cards"
+              className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5"
+            >
               {dropCards.map((card) => {
+                if ((card as { kind?: string }).kind === "graph") return null;
                 const col = visibleCols.find((c) => c.key === card.colKey);
                 if (!col) return null;
                 const isNum = col.type === "num";
@@ -810,6 +937,7 @@ export function ReportStudio({
                 return (
                   <div
                     key={card.id}
+                    data-pdf-card="1"
                     className={`rounded-xl border p-3 space-y-2 transition ${
                       isAlertRed
                         ? "border-[var(--error)] bg-[var(--error)]/5"
@@ -845,7 +973,7 @@ export function ReportStudio({
                       </div>
                     </div>
 
-                    {/* Year-wise Breakdown (Numeric or Unique Items) */}
+                    {/* Year-wise Breakdown Table or Full Summary */}
                     {card.scope === "year" && card.year === "all" && hasDates ? (
                       isNum && nonCritical.length > 0 ? (
                         <div className="border border-[var(--border)] rounded-lg overflow-hidden bg-[var(--card)]">
@@ -1129,6 +1257,49 @@ export function ReportStudio({
               }`}
             >
               + Drag another column header here
+            </div>
+          </div>
+        )}
+
+        {/* Bottom ("Last") of Report: Go to Looker Studio for More Analysis */}
+        {googleFileId && (
+          <div className="mt-2 pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 no-print">
+            <div className="text-[11px] text-[var(--muted-foreground)]">
+              <strong className="text-[var(--foreground)]">Need deeper BI charts?</strong>{" "}
+              {lookerStudioUrl
+                ? "Linked Looker Studio report is ready."
+                : "Auto-connect this Google Sheet in Looker Studio."}
+            </div>
+            <div className="inline-flex items-center rounded-full liquid-pill overflow-hidden">
+              <a
+                href={
+                  lookerStudioUrl?.trim() ||
+                  `https://lookerstudio.google.com/reporting/create?ds.ds0.connector=googleSheets&ds.ds0.spreadsheetId=${encodeURIComponent(
+                    googleFileId
+                  )}`
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+                title={
+                  lookerStudioUrl
+                    ? "Jump to saved Looker Studio analysis report"
+                    : "Open Looker Studio connected to this Google Sheet"
+                }
+                className="px-3.5 py-1.5 text-[11px] font-semibold text-[var(--link)] hover:bg-[var(--primary)]/10 inline-flex items-center gap-1.5"
+              >
+                <span>Go to Looker Studio for More Analysis</span>
+                <span>↗</span>
+              </a>
+              {canEditWb && onOpenLookerModal && (
+                <button
+                  type="button"
+                  onClick={onOpenLookerModal}
+                  title="Set or edit saved Looker Studio Report URL"
+                  className="px-2.5 py-1.5 border-l border-[var(--border)] text-[11px] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                >
+                  🔗
+                </button>
+              )}
             </div>
           </div>
         )}

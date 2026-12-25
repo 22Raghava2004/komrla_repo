@@ -70,6 +70,12 @@ export async function POST(
       const match = existingByName.get(rTab.name.trim().toLowerCase()) || wb.tabs[i];
       if (match) {
         if (skipTabIds.has(match.id)) continue;
+        try {
+          const st = JSON.parse(match.stylesJson || "{}") as { pendingDelete?: boolean };
+          if (st.pendingDelete) continue;
+        } catch {
+          // ignore malformed stylesJson
+        }
         await prisma.sheetTab.update({
           where: { id: match.id },
           data: {

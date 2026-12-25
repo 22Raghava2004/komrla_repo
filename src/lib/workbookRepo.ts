@@ -373,18 +373,65 @@ export async function hydrateWorkbookFromDriveSidecar(
       }),
       readDriveReportSidecar(userId, googleFileId).catch(() => null),
     ]);
-    if (!wb || !sidecar?.tabsByName) return false;
+    if (!wb) return false;
 
-    const sidecarUpdatedMs = Date.parse(sidecar.updatedAt || "");
+    let tabsByName = sidecar?.tabsByName ? { ...sidecar.tabsByName } : {};
+    let sidecarUpdatedMs = Date.parse(sidecar?.updatedAt || "");
+
+    // Fallback: if the Drive sidecar isn't readable (e.g. legacy single-file share before permission mirroring),
+    // check peer workbooks linked to the same googleFileId after Google Drive access was already verified.
+    if (Object.keys(tabsByName).length === 0) {
+      const peerWorkbooks = await prisma.workbook.findMany({
+        where: { googleFileId, id: { not: workbookId } },
+        orderBy: { lastSavedAt: "desc" },
+        include: { tabs: { orderBy: { orderIndex: "asc" } } },
+        take: 3,
+      });
+      for (const peer of peerWorkbooks) {
+        let foundInPeer = false;
+        for (const pTab of peer.tabs) {
+          const pStyles = safeJson<SheetStyles>(pTab.stylesJson, {
+            cellStyles: {},
+            colHeaderStyles: {},
+          });
+          if (pStyles.studioReport && hasStudioReportContent(pStyles.studioReport)) {
+            tabsByName[pTab.name] = pStyles.studioReport;
+            foundInPeer = true;
+          }
+        }
+        if (foundInPeer) {
+          sidecarUpdatedMs = peer.lastSavedAt.getTime();
+          break;
+        }
+      }
+    }
+
+    let anyUpdated = false;
+    if (sidecar?.lookerStudioUrl) {
+      const curShare = safeJson<Record<string, unknown>>(wb.shareConfig, {});
+      if (!curShare.lookerStudioUrl) {
+        await prisma.workbook.update({
+          where: { id: wb.id },
+          data: {
+            shareConfig: JSON.stringify({
+              ...curShare,
+              lookerStudioUrl: sidecar.lookerStudioUrl,
+            }),
+          },
+        });
+        anyUpdated = true;
+      }
+    }
+
+    if (Object.keys(tabsByName).length === 0) return anyUpdated;
+
     const wbSavedMs = wb.lastSavedAt.getTime();
     const sidecarIsNewer =
       Number.isFinite(sidecarUpdatedMs) && sidecarUpdatedMs > wbSavedMs;
-
-    let anyUpdated = false;
     for (const tab of wb.tabs) {
       const sidecarReport =
-        sidecar.tabsByName[tab.name] ||
-        Object.entries(sidecar.tabsByName).find(
+        tabsByName[tab.name] ||
+        Object.entries(tabsByName).find(
           ([k]) => k.trim().toLowerCase() === tab.name.trim().toLowerCase()
         )?.[1];
       if (!sidecarReport || !hasStudioReportContent(sidecarReport)) continue;
@@ -406,6 +453,9 @@ export async function hydrateWorkbookFromDriveSidecar(
             markedCols: Array.isArray(sidecarReport.markedCols)
               ? sidecarReport.markedCols
               : [],
+            ...(sidecarReport.minimalGraph
+              ? { minimalGraph: sidecarReport.minimalGraph }
+              : {}),
           } satisfies StudioReportState,
         };
         await prisma.sheetTab.update({

@@ -168,9 +168,62 @@ export function normalizeExistingDateCols(
   return { columns: nextCols, rows: nextRows };
 }
 
+const HEADER_KEYWORD_RE =
+  /^(date|dt|month|year|sl\.?\s*no|s\.?\s*no|sr\.?\s*no|item|part|material|supplier|vendor|party|name|desc|description|qty|quantity|rate|price|amount|total|cost|gst|bill|invoice|remark|remarks|status|opening|closing|issue|receipt|stock|min|max|reorder|unit|uom|kg|mts|prod|type|category|code|id)$/i;
+
+function scoreHeaderCandidate(
+  row: (string | number | boolean | Date | null | undefined)[]
+): { score: number; filled: number; textCount: number; valueLikeCount: number } {
+  let filled = 0;
+  let textCount = 0;
+  let valueLikeCount = 0;
+  let score = 0;
+
+  for (const cell of row) {
+    if (cell === null || cell === undefined) continue;
+    if (cell instanceof Date) {
+      filled++;
+      valueLikeCount++;
+      score -= 2.5;
+      continue;
+    }
+    if (typeof cell === "number" || typeof cell === "boolean") {
+      filled++;
+      valueLikeCount++;
+      score -= 2;
+      continue;
+    }
+    const s = String(cell).trim();
+    if (!s) continue;
+    filled++;
+
+    if (/^-?[\d,]+(\.\d+)?%?$/.test(s)) {
+      valueLikeCount++;
+      score -= 2;
+    } else if (toIsoDateStr(s)) {
+      valueLikeCount++;
+      score -= 2.5;
+    } else if (s.length > 48) {
+      score -= 1;
+    } else if (/[a-zA-Z]/.test(s)) {
+      textCount++;
+      score += 2;
+      const tokens = s.split(/[\s_/()-]+/).filter(Boolean);
+      if (HEADER_KEYWORD_RE.test(s) || tokens.some((t) => HEADER_KEYWORD_RE.test(t))) {
+        score += 1.5;
+      }
+    } else {
+      score += 0.5;
+    }
+  }
+
+  if (filled === 1) score -= 4;
+  return { score, filled, textCount, valueLikeCount };
+}
+
 /**
  * Normalize a 2D spreadsheet matrix, detecting real table headers even when
- * banner/title rows occupy top rows (rows 0..4), and infer column data types.
+ * banner/title rows occupy top rows or when the sheet starts directly with data rows.
  */
 export function normalizeBannerMatrix(
   rawMatrix: (string | number | boolean | Date | null | undefined)[][]
@@ -189,18 +242,25 @@ export function normalizeBannerMatrix(
   }
 
   let hdrIdx = 0;
-  const scanLimit = Math.min(5, nonEmptyRows.length - 1);
-  let bestCount = nonEmptyRows[0].filter((v) => String(v ?? "").trim() !== "").length;
+  const scanLimit = Math.min(8, nonEmptyRows.length - 1);
+  let bestStats = scoreHeaderCandidate(nonEmptyRows[0]);
   for (let i = 1; i <= scanLimit; i++) {
-    const filled = nonEmptyRows[i].filter((v) => String(v ?? "").trim() !== "").length;
-    if (filled >= 3 && filled > bestCount) {
-      bestCount = filled;
+    const stats = scoreHeaderCandidate(nonEmptyRows[i]);
+    if (stats.filled >= 2 && stats.score > bestStats.score) {
+      bestStats = stats;
       hdrIdx = i;
     }
   }
 
-  const headerRow = nonEmptyRows[hdrIdx] || [];
-  const dataMatrix = nonEmptyRows.slice(hdrIdx + 1);
+  // If even the best candidate looks like pure data (e.g. dates/numbers on row 0) and there
+  // are no clearly text-heavy header rows above it, treat row 0 as data and synthesize COL A..
+  const looksHeaderless =
+    nonEmptyRows.length >= 1 &&
+    (bestStats.textCount === 0 ||
+      (bestStats.score <= 0 && bestStats.valueLikeCount >= 2));
+
+  const headerRow = looksHeaderless ? [] : nonEmptyRows[hdrIdx] || [];
+  const dataMatrix = looksHeaderless ? nonEmptyRows : nonEmptyRows.slice(hdrIdx + 1);
   const maxCols = Math.max(
     2,
     headerRow.length,
@@ -246,6 +306,107 @@ export function normalizeBannerMatrix(
   const fixedDates = normalizeExistingDateCols(rawColumns, rawRows);
   const typedColumns = inferColumnTypes(fixedDates.columns, fixedDates.rows);
   return { columns: typedColumns, rows: fixedDates.rows };
+}
+
+function coerceCellForTargetCol(
+  raw: string | number | boolean | undefined,
+  col: ColumnDef | undefined
+): string | number | boolean {
+  if (raw === undefined || raw === null) return "";
+  if (typeof raw === "number" || typeof raw === "boolean") return raw;
+  const s = String(raw).trim();
+  if (!s) return "";
+  if (col?.type === "date") {
+    const iso = toIsoDateStr(s);
+    if (iso) return iso;
+  }
+  if (col?.type === "num" && !/^0\d+$/.test(s) && /^-?[\d,]+(\.\d+)?$/.test(s)) {
+    const n = Number(s.replace(/,/g, ""));
+    if (Number.isFinite(n)) return n;
+  }
+  return s;
+}
+
+/**
+ * Apply a saved/built-in column layout to an existing sheet tab.
+ * When `restoreCurrentHeadersAsFirstRow` is true, the current mistaken column headers
+ * (e.g. from a headerless Excel import) are pushed back down as Data Row 1.
+ */
+export function applyLayoutToTab(params: {
+  currentColumns: ColumnDef[];
+  currentRows: SheetRow[];
+  layoutColumns: ColumnDef[];
+  restoreCurrentHeadersAsFirstRow?: boolean;
+}): { columns: ColumnDef[]; rows: SheetRow[] } {
+  const curVis = params.currentColumns.filter((c) => !c.virtual);
+  const layoutVis = params.layoutColumns.filter((c) => !c.virtual);
+  const virtualCols = params.layoutColumns.filter((c) => c.virtual);
+
+  const usedKeys = new Set<string>();
+  const targetCols: ColumnDef[] = layoutVis.map((c, idx) => {
+    let key = c.key || `col_${idx}`;
+    if (usedKeys.has(key)) key = `col_${idx}`;
+    usedKeys.add(key);
+    return { ...c, key, virtual: false };
+  });
+
+  // Keep any trailing columns if the existing sheet has more columns than the layout
+  for (let i = targetCols.length; i < curVis.length; i++) {
+    let key = curVis[i].key || `extra_${i}`;
+    if (usedKeys.has(key)) key = `extra_${i}`;
+    usedKeys.add(key);
+    targetCols.push({ ...curVis[i], key, virtual: false });
+  }
+
+  const mappedRows: SheetRow[] = [];
+
+  if (params.restoreCurrentHeadersAsFirstRow && curVis.length > 0) {
+    const firstRow: SheetRow = {};
+    targetCols.forEach((tCol, idx) => {
+      const oldLabel = curVis[idx]?.label ?? "";
+      firstRow[tCol.key] = coerceCellForTargetCol(oldLabel, tCol);
+    });
+    if (Object.values(firstRow).some((v) => String(v ?? "").trim() !== "")) {
+      mappedRows.push(firstRow);
+    }
+  }
+
+  for (const oldRow of params.currentRows) {
+    const nextRow: SheetRow = {};
+    targetCols.forEach((tCol, idx) => {
+      const oldCol = curVis[idx];
+      const val = oldCol ? oldRow[oldCol.key] : "";
+      nextRow[tCol.key] = coerceCellForTargetCol(val, tCol);
+    });
+    mappedRows.push(nextRow);
+  }
+
+  const fixedDates = normalizeExistingDateCols(targetCols, mappedRows);
+  return {
+    columns: [...fixedDates.columns, ...virtualCols.map((c) => ({ ...c }))],
+    rows: fixedDates.rows,
+  };
+}
+
+/**
+ * Promote data row at `rowIdx0` (0-based) to become the sheet's headers,
+ * discarding banner rows above it and keeping rows below it as data.
+ */
+export function promoteRowToHeaders(
+  currentColumns: ColumnDef[],
+  currentRows: SheetRow[],
+  rowIdx0: number
+): { columns: ColumnDef[]; rows: SheetRow[] } {
+  const visCols = currentColumns.filter((c) => !c.virtual);
+  if (rowIdx0 < 0 || rowIdx0 >= currentRows.length) {
+    return { columns: currentColumns, rows: currentRows };
+  }
+  const headerRow = currentRows[rowIdx0];
+  const matrix: (string | number | boolean)[][] = [
+    visCols.map((c) => headerRow[c.key] ?? ""),
+    ...currentRows.slice(rowIdx0 + 1).map((r) => visCols.map((c) => r[c.key] ?? "")),
+  ];
+  return normalizeBannerMatrix(matrix);
 }
 
 export function findDateCol(columns: ColumnDef[]): ColumnDef | null {

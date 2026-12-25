@@ -8,28 +8,67 @@ import {
   hasStudioReportContent,
   mergeWorkbooksRefresh,
   mergeWorkbookUpdate,
+  normalizeStudioGraphs,
 } from "@/lib/workbookState";
 import {
+  applyLayoutToTab,
   doesRowMatchMark,
   evaluateCriticalCells,
   normalizeBannerMatrix,
   normalizeExistingDateCols,
+  promoteRowToHeaders,
   type DropCard,
   type MarkedHighlight,
 } from "@/lib/studioEngine";
+import {
+  buildLayoutFromTab,
+  loadLocalSavedLayouts,
+  mergeSavedLayouts,
+  saveLocalSavedLayouts,
+  type SavedLayout,
+} from "@/lib/savedLayouts";
+import { downloadReportAsPdf } from "@/lib/pdfReportExport";
 import { ShareModal } from "@/components/ShareModal";
 import { DriveAndSettingsModal, NewSheetModal } from "@/components/Modals";
 import { DriveExplorer } from "@/components/DriveExplorer";
+import {
+  FixHeadersLayoutModal,
+  LookerLinkModal,
+  NewTabModal,
+  SaveLayoutModal,
+} from "@/components/LayoutModals";
 import { BuyStockModal, MergeNamesModal } from "@/components/StudioModals";
-import { createConfiguredDropCard, ReportStudio } from "@/components/ReportStudio";
+import {
+  createConfiguredDropCard,
+  ReportStudio,
+  type GraphAxisPickTarget,
+} from "@/components/ReportStudio";
 import type {
   ColumnDataType,
+  ColumnDef,
+  MinimalGraphState,
   ShareConfig,
   SheetRow,
+  SheetStyles,
   SheetTabDTO,
   StudioReportState,
   WorkbookDTO,
 } from "@/types/sheet";
+
+type StepUndoEntry =
+  | { kind: "rows"; tabId: string; prevRows: SheetRow[]; summary: string }
+  | {
+      kind: "layout";
+      tabId: string;
+      prevColumns: ColumnDef[];
+      prevRows: SheetRow[];
+      prevMode: SheetTabDTO["mode"];
+      prevAnchorDateCol: string | null;
+      prevOperations: string[];
+      prevStyles: SheetStyles;
+      summary: string;
+    }
+  | { kind: "delete_tab"; tabId: string; tabName: string; summary: string };
 
 const TYPE_BADGES: Record<ColumnDataType, string> = {
   char: "Aa",
@@ -87,6 +126,14 @@ export function LiveOpsApp() {
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [mergeDefaultColKey, setMergeDefaultColKey] = useState<string | undefined>(undefined);
   const [buyModalOpen, setBuyModalOpen] = useState(false);
+  const [savedLayouts, setSavedLayouts] = useState<SavedLayout[]>([]);
+  const [newTabModalOpen, setNewTabModalOpen] = useState(false);
+  const [creatingTab, setCreatingTab] = useState(false);
+  const [saveLayoutModalOpen, setSaveLayoutModalOpen] = useState(false);
+  const [savingLayout, setSavingLayout] = useState(false);
+  const [fixHeadersModalOpen, setFixHeadersModalOpen] = useState(false);
+  const [lookerModalOpen, setLookerModalOpen] = useState(false);
+  const [savingLookerUrl, setSavingLookerUrl] = useState(false);
 
   // Workbook rename
   const [renamingWb, setRenamingWb] = useState(false);
@@ -96,8 +143,13 @@ export function LiveOpsApp() {
   const [dropCards, setDropCards] = useState<DropCard[]>([]);
   const [markedHighlight, setMarkedHighlight] = useState<MarkedHighlight | null>(null);
   const [markedCols, setMarkedCols] = useState<string[]>([]);
+  const [minimalGraphs, setMinimalGraphs] = useState<MinimalGraphState[]>([]);
+  const [pickingGraphAxis, setPickingGraphAxis] = useState<GraphAxisPickTarget | null>(null);
   const [reportSaveStatus, setReportSaveStatus] = useState<string>("");
   const [jumpFlashRow, setJumpFlashRow] = useState<number | null>(null);
+  const [pinnedGraphRow, setPinnedGraphRow] = useState<number | null>(null);
+  const [editingCell, setEditingCell] = useState<{ rowIdx: number; colKey: string } | null>(null);
+  const [cellDraft, setCellDraft] = useState<string>("");
   const [selectedColKey, setSelectedColKey] = useState<string | null>(null);
   const [copiedColKey, setCopiedColKey] = useState<string | null>(null);
   const lastLocalEditRef = useRef<number>(0);
@@ -113,9 +165,8 @@ export function LiveOpsApp() {
     hasGoogleDrive: boolean;
   } | null>(null);
   const reportSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [mergeUndoByTab, setMergeUndoByTab] = useState<
-    Record<string, { prevRows: SheetRow[]; summary: string }[]>
-  >({});
+  const tabPatchSeqRef = useRef<number>(0);
+  const [undoByWb, setUndoByWb] = useState<Record<string, StepUndoEntry[]>>({});
   const [pendingDriveTabs, setPendingDriveTabs] = useState<Record<string, boolean>>({});
   const pendingDriveTabsRef = useRef<Record<string, boolean>>({});
   const [pushingToDrive, setPushingToDrive] = useState(false);
@@ -185,6 +236,22 @@ export function LiveOpsApp() {
     refreshAll();
   }, [refreshAll]);
 
+  // Load saved layouts from localStorage + sync from Google Drive when connected
+  useEffect(() => {
+    const local = loadLocalSavedLayouts();
+    setSavedLayouts(local);
+    if (!statusMeta.signedIn) return;
+    fetch("/api/layouts")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { layouts?: SavedLayout[] } | null) => {
+        if (!d?.layouts) return;
+        const merged = mergeSavedLayouts(loadLocalSavedLayouts(), d.layouts);
+        saveLocalSavedLayouts(merged);
+        setSavedLayouts(merged);
+      })
+      .catch(() => null);
+  }, [statusMeta.signedIn]);
+
   // Day / Night toggle
   useEffect(() => {
     document.body.classList.remove("theme-day", "theme-night");
@@ -196,14 +263,25 @@ export function LiveOpsApp() {
     [workbooks, activeWbId]
   );
 
+  const visibleTabs = useMemo(
+    () => (activeWb ? activeWb.tabs.filter((t) => !t.styles?.pendingDelete) : []),
+    [activeWb]
+  );
+
+  const hasPendingDeletes = useMemo(
+    () => Boolean(activeWb?.tabs.some((t) => t.styles?.pendingDelete)),
+    [activeWb]
+  );
+
   const activeTab = useMemo(() => {
     if (!activeWb) return null;
+    const pool = visibleTabs.length > 0 ? visibleTabs : activeWb.tabs;
     return (
-      activeWb.tabs.find((t) => t.id === activeWb.activeTabId) ||
-      activeWb.tabs[0] ||
+      pool.find((t) => t.id === activeWb.activeTabId) ||
+      pool[0] ||
       null
     );
-  }, [activeWb]);
+  }, [activeWb, visibleTabs]);
 
   const currentRole = activeWb?.currentUserRole || "owner";
   const isOwnerWb = currentRole === "owner";
@@ -298,10 +376,12 @@ export function LiveOpsApp() {
     }
 
     const savedReport = activeTab?.styles?.studioReport;
+    const normalizedGraphs = normalizeStudioGraphs(savedReport);
     const normalizedReport: StudioReportState = {
       dropCards: Array.isArray(savedReport?.dropCards) ? savedReport.dropCards : [],
       markedHighlight: savedReport?.markedHighlight || null,
       markedCols: Array.isArray(savedReport?.markedCols) ? savedReport.markedCols : [],
+      ...(normalizedGraphs.length > 0 ? { minimalGraphs: normalizedGraphs } : {}),
     };
     loadedReportSnapshotRef.current = {
       tabId: nextTabId,
@@ -310,6 +390,8 @@ export function LiveOpsApp() {
     setDropCards(normalizedReport.dropCards);
     setMarkedHighlight(normalizedReport.markedHighlight);
     setMarkedCols(normalizedReport.markedCols || []);
+    setMinimalGraphs(normalizedGraphs);
+    setPickingGraphAxis(null);
     setReportSaveStatus(
       hasStudioReportContent(normalizedReport)
         ? activeWb?.googleFileId
@@ -320,6 +402,8 @@ export function LiveOpsApp() {
     setGridSearch("");
     setSelectedColKey(null);
     setCopiedColKey(null);
+    setPinnedGraphRow(null);
+    setEditingCell(null);
   }, [activeTab?.id, activeTab?.styles?.studioReport, activeWb?.googleFileId, flushTabReportSave]);
 
   // Auto-save Report Studio config to DB + Drive folder sidecar when user changes cards/marks
@@ -331,6 +415,7 @@ export function LiveOpsApp() {
       dropCards,
       markedHighlight,
       markedCols,
+      ...(minimalGraphs.length > 0 ? { minimalGraphs } : {}),
     };
     const serialized = JSON.stringify(studioReport);
     if (serialized === loadedReportSnapshotRef.current.json) return;
@@ -383,6 +468,7 @@ export function LiveOpsApp() {
     dropCards,
     markedHighlight,
     markedCols,
+    minimalGraphs,
     activeWb,
     activeTab,
     canEditWb,
@@ -527,7 +613,11 @@ export function LiveOpsApp() {
 
   const jumpToRow = useCallback(
     (rowIdx0: number) => {
-      if (rowIdx0 < 0) return;
+      if (rowIdx0 < 0 || pinnedGraphRow === rowIdx0) {
+        setPinnedGraphRow(null);
+        setJumpFlashRow(null);
+        return;
+      }
       const visualIdx = indexedRows.findIndex((item) => item.idx === rowIdx0);
       if (visualIdx >= 0) {
         rowVirtualizer.scrollToIndex(visualIdx, { align: "center" });
@@ -537,10 +627,11 @@ export function LiveOpsApp() {
           rowVirtualizer.scrollToIndex(rowIdx0, { align: "center" });
         }, 40);
       }
+      setPinnedGraphRow(rowIdx0);
       setJumpFlashRow(rowIdx0);
       setTimeout(() => setJumpFlashRow((cur) => (cur === rowIdx0 ? null : cur)), 1500);
     },
-    [indexedRows, gridSearch, rowVirtualizer]
+    [indexedRows, gridSearch, rowVirtualizer, pinnedGraphRow]
   );
 
   const selectSheetTab = useCallback(
@@ -566,12 +657,21 @@ export function LiveOpsApp() {
 
   // Persist tab updates locally in our website DB first (Google Drive is untouched until user clicks Change in Sheets)
   const persistTabPatch = useCallback(
-    async (mutator: (tab: SheetTabDTO) => SheetTabDTO, auditSummary: string) => {
-      if (!activeWb || !activeTab) return;
+    async (
+      mutator: (tab: SheetTabDTO) => SheetTabDTO,
+      auditSummary: string,
+      targetTabId?: string
+    ) => {
+      if (!activeWb) return;
+      const resolvedTab =
+        (targetTabId ? activeWb.tabs.find((t) => t.id === targetTabId) : activeTab) ||
+        activeTab;
+      if (!resolvedTab) return;
       lastLocalEditRef.current = Date.now();
-      const nextTab = mutator(activeTab);
+      const seq = ++tabPatchSeqRef.current;
+      const nextTab = mutator(resolvedTab);
       const nextTabs = activeWb.tabs.map((t) =>
-        t.id === activeTab.id ? nextTab : t
+        t.id === resolvedTab.id ? nextTab : t
       );
       setWorkbooks((prev) =>
         prev.map((w) => (w.id === activeWb.id ? { ...w, tabs: nextTabs } : w))
@@ -591,7 +691,7 @@ export function LiveOpsApp() {
           auditSource: "studio",
         }),
       }).catch(() => null);
-      if (res?.ok) {
+      if (res?.ok && seq === tabPatchSeqRef.current) {
         const d = await res.json().catch(() => null);
         if (d?.workbook) {
           setWorkbooks((prev) =>
@@ -608,26 +708,285 @@ export function LiveOpsApp() {
     [activeWb, activeTab, canEditWb, shareWbId, getPendingTabIdSet]
   );
 
-  const handleUndoMerge = useCallback(() => {
-    if (!activeTab) return;
-    const stack = mergeUndoByTab[activeTab.id] || [];
-    if (stack.length === 0) return;
-    const last = stack[stack.length - 1];
-    const nextStack = stack.slice(0, -1);
-    setMergeUndoByTab((prev) => ({ ...prev, [activeTab.id]: nextStack }));
-    if (nextStack.length === 0) {
-      const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: false };
+  const pushUndoSteps = useCallback((wbId: string, entries: StepUndoEntry[]) => {
+    if (!entries.length) return;
+    setUndoByWb((prev) => ({
+      ...prev,
+      [wbId]: [...(prev[wbId] || []), ...entries].slice(-30),
+    }));
+  }, []);
+
+  const commitCellEdit = useCallback(
+    (rowIdx0: number, colKey: string, rawNext: string) => {
+      setEditingCell(null);
+      if (!activeWb || !activeTab || !canEditWb) return;
+      const col = activeTab.columns.find((c) => c.key === colKey);
+      if (!col || col.virtual) return;
+      const prevRows = activeTab.rows;
+      const curRow = prevRows[rowIdx0];
+      if (!curRow) return;
+
+      let parsedVal: string | number | boolean = rawNext;
+      if (col.type === "num") {
+        const trimmed = rawNext.trim();
+        if (trimmed === "") parsedVal = "";
+        else {
+          const num = Number(trimmed.replace(/,/g, ""));
+          parsedVal = Number.isFinite(num) ? num : trimmed;
+        }
+      } else if (col.type === "boolean") {
+        const low = rawNext.trim().toLowerCase();
+        parsedVal = low === "true" || low === "yes" || low === "1";
+      }
+
+      const oldStr =
+        col.type === "boolean"
+          ? curRow[colKey]
+            ? "true"
+            : "false"
+          : String(curRow[colKey] ?? "");
+      const newStr =
+        col.type === "boolean"
+          ? parsedVal
+            ? "true"
+            : "false"
+          : String(parsedVal);
+      if (oldStr === newStr) return;
+
+      const nextRows = prevRows.map((row, idx) =>
+        idx === rowIdx0 ? { ...row, [colKey]: parsedVal } : row
+      );
+      const summary = `Edited Row ${rowIdx0 + 1} (${col.label})`;
+      pushUndoSteps(activeWb.id, [
+        { kind: "rows", tabId: activeTab.id, prevRows, summary },
+      ]);
+      if (activeWb.googleFileId) {
+        const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
+        pendingDriveTabsRef.current = nextPending;
+        setPendingDriveTabs(nextPending);
+      }
+      setDrivePushError("");
+      setSyncNotice("Edited in website first (Undo or Change in Google Sheets)");
+      setTimeout(() => setSyncNotice(""), 2600);
+      persistTabPatch((tab) => ({ ...tab, rows: nextRows }), summary);
+    },
+    [activeWb, activeTab, canEditWb, pushUndoSteps, persistTabPatch]
+  );
+
+  const handleAddRow = useCallback(() => {
+    if (!activeWb || !activeTab || !canEditWb) return;
+    const prevRows = activeTab.rows;
+    const nonVirtual = activeTab.columns.filter((c) => !c.virtual);
+    const blankRow: SheetRow = Object.fromEntries(nonVirtual.map((c) => [c.key, ""]));
+    const nextRows = [...prevRows, blankRow];
+    const newRowIdx = prevRows.length;
+    const summary = `Added Row ${newRowIdx + 1}`;
+    pushUndoSteps(activeWb.id, [
+      { kind: "rows", tabId: activeTab.id, prevRows, summary },
+    ]);
+    if (activeWb.googleFileId) {
+      const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
       pendingDriveTabsRef.current = nextPending;
       setPendingDriveTabs(nextPending);
     }
     setDrivePushError("");
+    persistTabPatch((tab) => ({ ...tab, rows: nextRows }), summary);
+    setTimeout(() => {
+      rowVirtualizer.scrollToIndex(newRowIdx, { align: "end" });
+      if (nonVirtual[0]) {
+        setEditingCell({ rowIdx: newRowIdx, colKey: nonVirtual[0].key });
+        setCellDraft("");
+      }
+    }, 40);
+  }, [activeWb, activeTab, canEditWb, pushUndoSteps, persistTabPatch, rowVirtualizer]);
+
+  const handleStageDeleteTab = useCallback(
+    async (tabToDelete: SheetTabDTO) => {
+      if (!activeWb || !canEditWb) return;
+      const curVisible = activeWb.tabs.filter((t) => !t.styles?.pendingDelete);
+      if (curVisible.length <= 1) return;
+      const nextVisible = curVisible.find((t) => t.id !== tabToDelete.id) || curVisible[0];
+      lastLocalEditRef.current = Date.now();
+      const seq = ++tabPatchSeqRef.current;
+
+      pushUndoSteps(activeWb.id, [
+        {
+          kind: "delete_tab",
+          tabId: tabToDelete.id,
+          tabName: tabToDelete.name,
+          summary: `Deleted tab "${tabToDelete.name}"`,
+        },
+      ]);
+
+      if (activeWb.activeTabId === tabToDelete.id && nextVisible) {
+        selectedTabByWbRef.current[activeWb.id] = nextVisible.id;
+      }
+
+      setWorkbooks((prev) =>
+        prev.map((w) =>
+          w.id !== activeWb.id
+            ? w
+            : {
+                ...w,
+                activeTabId:
+                  w.activeTabId === tabToDelete.id && nextVisible
+                    ? nextVisible.id
+                    : w.activeTabId,
+                tabs: w.tabs.map((t) =>
+                  t.id !== tabToDelete.id
+                    ? t
+                    : {
+                        ...t,
+                        styles: {
+                          cellStyles: t.styles?.cellStyles || {},
+                          colHeaderStyles: t.styles?.colHeaderStyles || {},
+                          ...(t.styles?.studioReport ? { studioReport: t.styles.studioReport } : {}),
+                          pendingDelete: true,
+                        },
+                      }
+                ),
+              }
+        )
+      );
+      setSyncNotice(
+        activeWb.googleFileId
+          ? `Deleted "${tabToDelete.name}" in website (Undo or Change in Google Sheets)`
+          : `Deleted "${tabToDelete.name}" (Undo or Apply Tab Delete)`
+      );
+      setTimeout(() => setSyncNotice(""), 3000);
+
+      const res = await fetch(`/api/workbooks/${activeWb.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "stage_delete_tab",
+          viaShareLink: shareWbId === activeWb.id,
+          tabId: tabToDelete.id,
+        }),
+      }).catch(() => null);
+      if (res?.ok && seq === tabPatchSeqRef.current) {
+        const d = await res.json().catch(() => null);
+        if (d?.workbook) {
+          setWorkbooks((prev) =>
+            mergeWorkbookUpdate(
+              prev,
+              d.workbook,
+              selectedTabByWbRef.current,
+              getPendingTabIdSet()
+            )
+          );
+        }
+      }
+    },
+    [activeWb, canEditWb, shareWbId, pushUndoSteps, getPendingTabIdSet]
+  );
+
+  const handleUndoLastStep = useCallback(async () => {
+    if (!activeWb) return;
+    const stack = undoByWb[activeWb.id] || [];
+    if (stack.length === 0) return;
+    const last = stack[stack.length - 1];
+    const nextStack = stack.slice(0, -1);
+    setUndoByWb((prev) => ({ ...prev, [activeWb.id]: nextStack }));
+    setDrivePushError("");
     setSyncNotice(`Undid: ${last.summary}`);
-    setTimeout(() => setSyncNotice(""), 2400);
-    persistTabPatch((tab) => ({ ...tab, rows: last.prevRows }), `Undid merge: ${last.summary}`);
-  }, [activeTab, mergeUndoByTab, persistTabPatch]);
+    setTimeout(() => setSyncNotice(""), 2600);
+
+    if (last.kind === "delete_tab") {
+      lastLocalEditRef.current = Date.now();
+      const seq = ++tabPatchSeqRef.current;
+      selectedTabByWbRef.current[activeWb.id] = last.tabId;
+      setWorkbooks((prev) =>
+        prev.map((w) =>
+          w.id !== activeWb.id
+            ? w
+            : {
+                ...w,
+                activeTabId: last.tabId,
+                tabs: w.tabs.map((t) =>
+                  t.id !== last.tabId
+                    ? t
+                    : {
+                        ...t,
+                        styles: {
+                          cellStyles: t.styles?.cellStyles || {},
+                          colHeaderStyles: t.styles?.colHeaderStyles || {},
+                          ...(t.styles?.studioReport ? { studioReport: t.styles.studioReport } : {}),
+                          pendingDelete: false,
+                        },
+                      }
+                ),
+              }
+        )
+      );
+      if (canEditWb) {
+        const res = await fetch(`/api/workbooks/${activeWb.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "restore_tab",
+            viaShareLink: shareWbId === activeWb.id,
+            tabId: last.tabId,
+          }),
+        }).catch(() => null);
+        if (res?.ok && seq === tabPatchSeqRef.current) {
+          const d = await res.json().catch(() => null);
+          if (d?.workbook) {
+            setWorkbooks((prev) =>
+              mergeWorkbookUpdate(
+                prev,
+                d.workbook,
+                selectedTabByWbRef.current,
+                getPendingTabIdSet()
+              )
+            );
+          }
+        }
+      }
+      return;
+    }
+
+    const stillHasTabChanges = nextStack.some(
+      (s) => s.tabId === last.tabId && (s.kind === "rows" || s.kind === "layout")
+    );
+    if (!stillHasTabChanges) {
+      const nextPending = { ...pendingDriveTabsRef.current, [last.tabId]: false };
+      pendingDriveTabsRef.current = nextPending;
+      setPendingDriveTabs(nextPending);
+    }
+
+    if (last.kind === "rows") {
+      await persistTabPatch(
+        (tab) => ({ ...tab, rows: last.prevRows }),
+        `Undid: ${last.summary}`,
+        last.tabId
+      );
+    } else if (last.kind === "layout") {
+      if (activeTab?.id === last.tabId && last.prevStyles?.studioReport) {
+        setDropCards(last.prevStyles.studioReport.dropCards || []);
+        setMarkedHighlight(last.prevStyles.studioReport.markedHighlight || null);
+        setMarkedCols(last.prevStyles.studioReport.markedCols || []);
+        setMinimalGraphs(normalizeStudioGraphs(last.prevStyles.studioReport));
+      }
+      await persistTabPatch(
+        (tab) => ({
+          ...tab,
+          columns: last.prevColumns,
+          rows: last.prevRows,
+          mode: last.prevMode,
+          anchorDateCol: last.prevAnchorDateCol,
+          operations: last.prevOperations,
+          styles: last.prevStyles,
+        }),
+        `Undid: ${last.summary}`,
+        last.tabId
+      );
+    }
+  }, [activeWb, activeTab?.id, undoByWb, canEditWb, shareWbId, persistTabPatch, getPendingTabIdSet]);
 
   const handlePushTabToGoogleSheets = useCallback(async () => {
-    if (!activeWb?.googleFileId || !activeTab) return;
+    if (!activeWb || !activeTab) return;
+    if (!activeWb.googleFileId && !hasPendingDeletes) return;
     setPushingToDrive(true);
     setDrivePushError("");
     try {
@@ -638,6 +997,7 @@ export function LiveOpsApp() {
           action: "push_tab_to_google",
           viaShareLink: shareWbId === activeWb.id,
           tabId: activeTab.id,
+          pushActiveTab: Boolean(pendingDriveTabsRef.current[activeTab.id]),
           columns: activeTab.columns,
           rows: activeTab.rows,
         }),
@@ -650,6 +1010,7 @@ export function LiveOpsApp() {
       const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: false };
       pendingDriveTabsRef.current = nextPending;
       setPendingDriveTabs(nextPending);
+      setUndoByWb((prev) => ({ ...prev, [activeWb.id]: [] }));
       if (d?.workbook) {
         setWorkbooks((prev) =>
           mergeWorkbookUpdate(
@@ -660,14 +1021,14 @@ export function LiveOpsApp() {
           )
         );
       }
-      setSyncNotice("Updated Google Sheets ✓");
+      setSyncNotice(activeWb.googleFileId ? "Updated Google Sheets ✓" : "Updated Workbook ✓");
       setTimeout(() => setSyncNotice(""), 2800);
     } catch {
       setDrivePushError("Network error while updating Google Sheets.");
     } finally {
       setPushingToDrive(false);
     }
-  }, [activeWb, activeTab, shareWbId, getPendingTabIdSet]);
+  }, [activeWb, activeTab, hasPendingDeletes, shareWbId, getPendingTabIdSet]);
 
   // Import Excel (.xlsx) / CSV / TSV with banner normalization
   const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -703,7 +1064,29 @@ export function LiveOpsApp() {
     await refreshAll();
   };
 
+  const handleDeleteLayout = (layoutId: string) => {
+    const target = savedLayouts.find((l) => l.id === layoutId);
+    const filtered = savedLayouts.filter((l) => l.id !== layoutId);
+    saveLocalSavedLayouts(filtered);
+    setSavedLayouts(filtered);
+    setSyncNotice(
+      target ? `Cancelled saved layout "${target.name}" ✓` : "Cancelled saved layout ✓"
+    );
+    setTimeout(() => setSyncNotice(""), 2400);
+    fetch("/api/layouts", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ layoutId, layouts: filtered }),
+    }).catch(() => null);
+  };
+
   const printSection = (mode: "sheet" | "report") => {
+    if (mode === "report") {
+      const label = activeWb && activeTab
+        ? `${activeWb.fileName} - ${activeTab.name}`
+        : "Komarla Report";
+      if (downloadReportAsPdf(label)) return;
+    }
     document.body.classList.remove("print-sheet", "print-report");
     document.body.classList.add(mode === "report" ? "print-report" : "print-sheet");
     window.print();
@@ -1236,24 +1619,28 @@ export function LiveOpsApp() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {(mergeUndoByTab[activeTab.id]?.length ?? 0) > 0 && (
+              {(undoByWb[activeWb.id]?.length ?? 0) > 0 && (
                 <button
-                  onClick={handleUndoMerge}
-                  title={`Undo: ${
-                    mergeUndoByTab[activeTab.id][mergeUndoByTab[activeTab.id].length - 1]
-                      ?.summary
+                  onClick={handleUndoLastStep}
+                  title={`Undo 1 step: ${
+                    undoByWb[activeWb.id][undoByWb[activeWb.id].length - 1]?.summary
                   }`}
                   className="liquid-pill px-3 py-1.5 rounded-full font-semibold text-[var(--warn)] cursor-pointer hover:scale-[1.02] transition"
                 >
-                  ↺ Undo Merge ({mergeUndoByTab[activeTab.id].length})
+                  ↺ Undo ({undoByWb[activeWb.id].length})
                 </button>
               )}
 
-              {activeWb.googleFileId && pendingDriveTabs[activeTab.id] ? (
+              {(activeWb.googleFileId && (pendingDriveTabs[activeTab.id] || hasPendingDeletes)) ||
+              (!activeWb.googleFileId && hasPendingDeletes) ? (
                 <>
                   <span className="liquid-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--warn)] inline-flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--warn)]" />
-                    <span>Website Only (Not in Sheets)</span>
+                    <span>
+                      {activeWb.googleFileId
+                        ? "Website Only (Not in Sheets)"
+                        : "Tab Delete Pending"}
+                    </span>
                   </span>
                   {canEditWb && (
                     <button
@@ -1261,8 +1648,28 @@ export function LiveOpsApp() {
                       disabled={pushingToDrive}
                       className="cta-dark px-3.5 py-1.5 rounded-full font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                     >
-                      <span>{pushingToDrive ? "Updating Sheets..." : "Change in Google Sheets"}</span>
+                      <span>
+                        {pushingToDrive
+                          ? "Updating..."
+                          : activeWb.googleFileId
+                          ? "Change in Google Sheets"
+                          : "Apply Tab Delete"}
+                      </span>
                     </button>
+                  )}
+                  {activeWb.googleFileId && (
+                    <a
+                      href={`https://docs.google.com/spreadsheets/d/${activeWb.googleFileId}/edit`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open live Google Sheet in Drive (website changes apply only when you click Change in Google Sheets)"
+                      className="liquid-pill px-3 py-1.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 hover:border-[var(--primary)]"
+                    >
+                      <span>Edit in Google Sheets</span>
+                      <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                        <path d="M7 17L17 7M9 7h8v8" />
+                      </svg>
+                    </a>
                   )}
                 </>
               ) : (
@@ -1449,10 +1856,38 @@ export function LiveOpsApp() {
                 {activeWb.fileName} › {activeTab.name}
               </h2>
               <p className="text-xs text-[var(--muted-foreground)] truncate">
-                Drag any column header into Report Studio → {activeWb.googleFileId ? "• Auto-synced with Google Sheets" : "• Edits live in Google Sheets or CSV"}
+                Drag headers to Report Studio{canEditWb ? " • Double-click any cell to edit in website first" : ""}
               </p>
             </div>
-            <div className="flex items-center gap-2 no-print">
+            <div className="flex flex-wrap items-center gap-1.5 no-print">
+              {canEditWb && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleAddRow}
+                    title="Add a new blank row in website first before pushing to Google Sheets"
+                    className="liquid-pill px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer hover:border-[var(--primary)]"
+                  >
+                    + Add Row
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFixHeadersModalOpen(true)}
+                    title="Fix wrong Excel headers or apply a saved column layout"
+                    className="liquid-pill px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer hover:border-[var(--primary)]"
+                  >
+                    Headers / Layout
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSaveLayoutModalOpen(true)}
+                    title="Save this tab's columns & formulas as a reusable layout"
+                    className="liquid-pill px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer hover:border-[var(--primary)]"
+                  >
+                    Save as Layout
+                  </button>
+                </>
+              )}
               <input
                 type="text"
                 value={gridSearch}
@@ -1514,6 +1949,28 @@ export function LiveOpsApp() {
               </button>
             </div>
           )}
+          {pinnedGraphRow !== null && (
+            <div className="px-3.5 py-1.5 border-b border-[var(--primary)]/30 bg-[var(--primary)]/12 flex items-center justify-between gap-2 text-xs">
+              <span>
+                Pinned row from Graph / Report:{" "}
+                <strong>Row {pinnedGraphRow + 1}</strong>
+              </span>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => jumpToRow(pinnedGraphRow)}
+                  className="text-[var(--link)] hover:underline font-medium cursor-pointer"
+                >
+                  Scroll to Row
+                </button>
+                <button
+                  onClick={() => setPinnedGraphRow(null)}
+                  className="text-[var(--link)] hover:underline font-medium cursor-pointer"
+                >
+                  Clear Highlight
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Virtualized Clean 1-Row Header Table */}
           <div
@@ -1540,7 +1997,35 @@ export function LiveOpsApp() {
                       <th
                         key={c.key}
                         draggable
-                        onClick={() => setSelectedColKey(c.key)}
+                        onClick={() => {
+                          if (pickingGraphAxis && minimalGraphs.length > 0) {
+                            const { graphId, slot } = pickingGraphAxis;
+                            const targetGraph = minimalGraphs.find(
+                              (g, i) => (g.id || `graph_${i + 1}`) === graphId
+                            );
+                            if (targetGraph) {
+                              setMinimalGraphs((prev) =>
+                                prev.map((g, i) => {
+                                  if ((g.id || `graph_${i + 1}`) !== graphId) return g;
+                                  if (slot === "x") return { ...g, xKey: c.key };
+                                  if (slot === "y") return { ...g, yKey: c.key };
+                                  if (slot === "start") return { ...g, spanStartKey: c.key };
+                                  if (slot === "end") return { ...g, spanEndKey: c.key };
+                                  return { ...g, spanLabelKey: c.key };
+                                })
+                              );
+                              if (slot === "x" && !targetGraph.yKey) {
+                                setPickingGraphAxis({ graphId, slot: "y" });
+                              } else if (slot === "start" && !targetGraph.spanEndKey) {
+                                setPickingGraphAxis({ graphId, slot: "end" });
+                              } else {
+                                setPickingGraphAxis(null);
+                              }
+                              return;
+                            }
+                          }
+                          setSelectedColKey(c.key);
+                        }}
                         onDragStart={(e) => {
                           e.dataTransfer.setData("text/plain", c.key);
                           e.dataTransfer.effectAllowed = "copy";
@@ -1630,12 +2115,15 @@ export function LiveOpsApp() {
                   const isCritRow = critEval.criticalRows.has(idx) || evalResult.alertRows.has(idx);
                   const isMarkedRow = doesRowMatchMark(r, visibleCols, markedHighlight);
                   const isJumpFlash = jumpFlashRow === idx;
+                  const isPinnedGraphRow = pinnedGraphRow === idx;
 
                   return (
                     <tr
                       key={idx}
                       className={`${
-                        isCritRow
+                        isPinnedGraphRow
+                          ? "row-graph-pinned"
+                          : isCritRow
                           ? "row-critical-hit"
                           : isMarkedRow
                           ? "row-marked-hit"
@@ -1644,17 +2132,41 @@ export function LiveOpsApp() {
                           : ""
                       } ${isJumpFlash ? "row-jump-flash" : ""}`}
                     >
-                      <td className="px-1.5 py-1.5 text-center font-mono text-[var(--muted-foreground)] border-r border-[var(--border)] bg-[var(--background)]/50">
+                      <td
+                        onClick={() => jumpToRow(idx)}
+                        title={
+                          isPinnedGraphRow
+                            ? `Row ${idx + 1} highlighted — click to unhighlight`
+                            : `Click to highlight Row ${idx + 1}`
+                        }
+                        className="px-1.5 py-1.5 text-center font-mono text-[var(--muted-foreground)] border-r border-[var(--border)] bg-[var(--background)]/50 cursor-pointer hover:text-[var(--primary)]"
+                      >
                         {idx + 1}
                       </td>
                       {visibleCols.map((c) => {
                         const val = r[c.key] ?? "";
                         const isCritCol = critEval.criticalColKeys.has(c.key);
                         const critHitKind = critEval.criticalCellMap.get(`${idx}:${c.key}`);
+                        const isEditingThisCell =
+                          editingCell?.rowIdx === idx && editingCell?.colKey === c.key;
                         return (
                           <td
                             key={c.key}
+                            onDoubleClick={() => {
+                              if (!canEditWb || c.virtual) return;
+                              setEditingCell({ rowIdx: idx, colKey: c.key });
+                              setCellDraft(
+                                c.type === "boolean" ? (val ? "true" : "false") : String(val)
+                              );
+                            }}
+                            title={
+                              canEditWb && !c.virtual
+                                ? "Double-click to edit in website first"
+                                : undefined
+                            }
                             className={`px-2 py-1.5 border-r border-[var(--border)] truncate ${
+                              canEditWb && !c.virtual ? "cursor-text" : ""
+                            } ${
                               critHitKind
                                 ? "cell-critical-hit"
                                 : isCritCol
@@ -1662,10 +2174,31 @@ export function LiveOpsApp() {
                                 : ""
                             }`}
                           >
-                            {critHitKind && <span className="mr-1">⚠</span>}
-                            <span>
-                              {c.type === "boolean" ? (val ? "Yes" : "No") : String(val)}
-                            </span>
+                            {isEditingThisCell ? (
+                              <input
+                                autoFocus
+                                value={cellDraft}
+                                onChange={(e) => setCellDraft(e.target.value)}
+                                onBlur={() => commitCellEdit(idx, c.key, cellDraft)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    commitCellEdit(idx, c.key, cellDraft);
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    setEditingCell(null);
+                                  }
+                                }}
+                                className="w-full px-1 py-0.5 rounded border border-[var(--primary)] bg-[var(--card)] text-[var(--foreground)] text-xs focus:outline-none"
+                              />
+                            ) : (
+                              <>
+                                {critHitKind && <span className="mr-1">⚠</span>}
+                                <span>
+                                  {c.type === "boolean" ? (val ? "Yes" : "No") : String(val)}
+                                </span>
+                              </>
+                            )}
                           </td>
                         );
                       })}
@@ -1683,29 +2216,56 @@ export function LiveOpsApp() {
 
           {/* Clean Bottom Sheet Tabs */}
           <div className="px-3 py-1.5 border-t border-[var(--border)] bg-[var(--background)] flex items-center gap-1.5 overflow-x-auto no-print">
-            {activeWb.tabs.map((t) => {
+            {visibleTabs.map((t) => {
               const active = t.id === activeTab.id;
               const hasReport = hasStudioReportContent(t.styles?.studioReport);
               return (
-                <button
+                <div
                   key={t.id}
-                  onClick={() => selectSheetTab(activeWb.id, t.id)}
-                  className={`px-2.5 py-1 rounded-md border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                  className={`rounded-md border text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center ${
                     active
                       ? "border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] font-semibold"
                       : "border-transparent text-[var(--muted-foreground)] hover:bg-[var(--card)]"
                   }`}
                 >
-                  <span>{t.name}</span>
-                  {hasReport && (
-                    <span
-                      title="Saved Report Studio cards on this sheet"
-                      className="w-1.5 h-1.5 rounded-full bg-[var(--success)]"
-                    />
+                  <button
+                    onClick={() => selectSheetTab(activeWb.id, t.id)}
+                    className="px-2.5 py-1 cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <span>{t.name}</span>
+                    {hasReport && (
+                      <span
+                        title="Saved Report Studio cards on this sheet"
+                        className="w-1.5 h-1.5 rounded-full bg-[var(--success)]"
+                      />
+                    )}
+                  </button>
+                  {canEditWb && visibleTabs.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleStageDeleteTab(t);
+                      }}
+                      title={`Delete tab "${t.name}" in website first`}
+                      className="pr-2 pl-0.5 py-1 text-[10px] opacity-60 hover:opacity-100 hover:text-[var(--error)] cursor-pointer"
+                    >
+                      ✕
+                    </button>
                   )}
-                </button>
+                </div>
               );
             })}
+            {canEditWb && (
+              <button
+                type="button"
+                onClick={() => setNewTabModalOpen(true)}
+                title="Add new tab & pick a layout"
+                className="px-2.5 py-1 rounded-md border border-dashed border-[var(--border)] text-xs font-semibold text-[var(--primary)] hover:border-[var(--primary)] hover:bg-[var(--card)] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                + New Tab
+              </button>
+            )}
           </div>
         </section>
         )}
@@ -1743,7 +2303,16 @@ export function LiveOpsApp() {
             setMarkedHighlight={setMarkedHighlight}
             markedCols={markedCols}
             setMarkedCols={setMarkedCols}
+            minimalGraphs={minimalGraphs}
+            setMinimalGraphs={setMinimalGraphs}
+            pickingGraphAxis={pickingGraphAxis}
+            setPickingGraphAxis={setPickingGraphAxis}
+            pinnedRowIdx={pinnedGraphRow}
             reportSaveStatus={reportSaveStatus}
+            googleFileId={activeWb.googleFileId}
+            lookerStudioUrl={activeWb.shareConfig?.lookerStudioUrl}
+            canEditWb={canEditWb}
+            onOpenLookerModal={() => setLookerModalOpen(true)}
             cardHitMap={critEval.cardHitMap}
             criticalRowsCount={critEval.buyItems.length}
             hasStockBuyHits={critEval.buyItems.some((b) => b.isLow)}
@@ -1766,22 +2335,29 @@ export function LiveOpsApp() {
         columns={visibleCols}
         rows={activeTab.rows}
         initialColKey={mergeDefaultColKey}
-        undoCount={mergeUndoByTab[activeTab.id]?.length ?? 0}
+        undoCount={undoByWb[activeWb.id]?.length ?? 0}
         lastUndoSummary={
-          mergeUndoByTab[activeTab.id]?.[mergeUndoByTab[activeTab.id].length - 1]?.summary
+          undoByWb[activeWb.id]?.[undoByWb[activeWb.id].length - 1]?.summary
         }
-        isGoogleLinked={Boolean(activeWb.googleFileId)}
-        onUndoLast={handleUndoMerge}
+        onUndoLast={handleUndoLastStep}
         onClose={() => setMergeModalOpen(false)}
-        onApplyRows={(nextRows, summary) => {
+        onApplyRows={(nextRows, summary, extraSteps) => {
           const prevRowsSnapshot = activeTab.rows;
-          setMergeUndoByTab((prev) => ({
-            ...prev,
-            [activeTab.id]: [
-              ...(prev[activeTab.id] || []).slice(-19),
-              { prevRows: prevRowsSnapshot, summary },
-            ],
-          }));
+          if (extraSteps && extraSteps.length > 0) {
+            pushUndoSteps(
+              activeWb.id,
+              extraSteps.map((st) => ({
+                kind: "rows",
+                tabId: activeTab.id,
+                prevRows: st.prevRows,
+                summary: st.summary,
+              }))
+            );
+          } else {
+            pushUndoSteps(activeWb.id, [
+              { kind: "rows", tabId: activeTab.id, prevRows: prevRowsSnapshot, summary },
+            ]);
+          }
           if (activeWb.googleFileId) {
             const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
             pendingDriveTabsRef.current = nextPending;
@@ -1799,6 +2375,240 @@ export function LiveOpsApp() {
         onClose={() => setBuyModalOpen(false)}
         onJumpToRow={jumpToRow}
       />
+
+      <NewTabModal
+        open={newTabModalOpen}
+        onClose={() => setNewTabModalOpen(false)}
+        defaultTabName={`Sheet ${activeWb.tabs.length + 1}`}
+        currentTab={activeTab}
+        savedLayouts={savedLayouts}
+        creating={creatingTab}
+        onDeleteLayout={handleDeleteLayout}
+        onCreateTab={async (params: {
+          tabName: string;
+          columns: ColumnDef[];
+          rows: SheetRow[];
+          mode: SheetTabDTO["mode"];
+          anchorDateCol?: string | null;
+          operations: string[];
+          studioReport?: StudioReportState;
+        }) => {
+          setCreatingTab(true);
+          try {
+            const res = await fetch(`/api/workbooks/${activeWb.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "add_tab",
+                viaShareLink: shareWbId === activeWb.id,
+                ...params,
+              }),
+            });
+            const d = await res.json().catch(() => null);
+            if (d?.workbook) {
+              if (d.workbook.activeTabId) {
+                selectedTabByWbRef.current[activeWb.id] = d.workbook.activeTabId;
+              }
+              setWorkbooks((prev) =>
+                mergeWorkbookUpdate(
+                  prev,
+                  d.workbook,
+                  selectedTabByWbRef.current,
+                  getPendingTabIdSet()
+                )
+              );
+              setNewTabModalOpen(false);
+              setSyncNotice(
+                d.syncError
+                  ? `Tab created (${d.syncError})`
+                  : activeWb.googleFileId
+                  ? `Added tab "${params.tabName}" to Google Sheets ✓`
+                  : `Added tab "${params.tabName}" ✓`
+              );
+              setTimeout(() => setSyncNotice(""), 3200);
+            }
+          } finally {
+            setCreatingTab(false);
+          }
+        }}
+      />
+
+      <SaveLayoutModal
+        open={saveLayoutModalOpen}
+        onClose={() => setSaveLayoutModalOpen(false)}
+        tab={activeTab}
+        saving={savingLayout}
+        onSave={async (name, includeReport) => {
+          setSavingLayout(true);
+          try {
+            const base = buildLayoutFromTab(name, activeTab);
+            const layout: SavedLayout = includeReport
+              ? base
+              : { ...base, studioReport: undefined };
+            const nextLocal = mergeSavedLayouts([layout], loadLocalSavedLayouts());
+            saveLocalSavedLayouts(nextLocal);
+            setSavedLayouts(nextLocal);
+            const res = await fetch("/api/layouts", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ layout, layouts: nextLocal }),
+            }).catch(() => null);
+            const d = res && res.ok ? await res.json().catch(() => null) : null;
+            if (d?.layouts) {
+              const merged = mergeSavedLayouts(nextLocal, d.layouts);
+              saveLocalSavedLayouts(merged);
+              setSavedLayouts(merged);
+            }
+            setSaveLayoutModalOpen(false);
+            setSyncNotice(
+              d?.savedToDrive
+                ? `Saved layout "${layout.name}" to Drive ✓`
+                : `Saved layout "${layout.name}" ✓`
+            );
+            setTimeout(() => setSyncNotice(""), 2800);
+          } finally {
+            setSavingLayout(false);
+          }
+        }}
+      />
+
+      <FixHeadersLayoutModal
+        open={fixHeadersModalOpen}
+        onClose={() => setFixHeadersModalOpen(false)}
+        tab={activeTab}
+        savedLayouts={savedLayouts}
+        onDeleteLayout={handleDeleteLayout}
+        onApplyLayout={(layout, restoreHeadersAsFirstRow) => {
+          pushUndoSteps(activeWb.id, [
+            {
+              kind: "layout",
+              tabId: activeTab.id,
+              prevColumns: activeTab.columns,
+              prevRows: activeTab.rows,
+              prevMode: activeTab.mode,
+              prevAnchorDateCol: activeTab.anchorDateCol,
+              prevOperations: activeTab.operations,
+              prevStyles: activeTab.styles,
+              summary: `Applied layout "${layout.name}"`,
+            },
+          ]);
+          const applied = applyLayoutToTab({
+            currentColumns: activeTab.columns,
+            currentRows: activeTab.rows,
+            layoutColumns: layout.columns,
+            restoreCurrentHeadersAsFirstRow: restoreHeadersAsFirstRow,
+          });
+          if (activeWb.googleFileId) {
+            const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
+            pendingDriveTabsRef.current = nextPending;
+            setPendingDriveTabs(nextPending);
+          }
+          setDrivePushError("");
+          persistTabPatch(
+            (tab) => ({
+              ...tab,
+              columns: applied.columns,
+              rows: applied.rows,
+              mode: layout.mode || tab.mode,
+              anchorDateCol: layout.anchorDateCol ?? tab.anchorDateCol,
+              operations: layout.operations?.length ? layout.operations : tab.operations,
+              styles: layout.studioReport
+                ? {
+                    cellStyles: tab.styles?.cellStyles || {},
+                    colHeaderStyles: tab.styles?.colHeaderStyles || {},
+                    studioReport: layout.studioReport,
+                  }
+                : tab.styles,
+            }),
+            `Applied layout "${layout.name}"${restoreHeadersAsFirstRow ? " (restored Row 1 data)" : ""}`
+          );
+          if (layout.studioReport) {
+            setDropCards(layout.studioReport.dropCards || []);
+            setMarkedHighlight(layout.studioReport.markedHighlight || null);
+            setMarkedCols(layout.studioReport.markedCols || []);
+            setMinimalGraphs(normalizeStudioGraphs(layout.studioReport));
+          }
+          setSyncNotice(`Applied layout "${layout.name}" ✓`);
+          setTimeout(() => setSyncNotice(""), 2600);
+        }}
+        onPromoteRow={(rowIdx0) => {
+          pushUndoSteps(activeWb.id, [
+            {
+              kind: "layout",
+              tabId: activeTab.id,
+              prevColumns: activeTab.columns,
+              prevRows: activeTab.rows,
+              prevMode: activeTab.mode,
+              prevAnchorDateCol: activeTab.anchorDateCol,
+              prevOperations: activeTab.operations,
+              prevStyles: activeTab.styles,
+              summary: `Promoted Row ${rowIdx0 + 1} as headers`,
+            },
+          ]);
+          const promoted = promoteRowToHeaders(activeTab.columns, activeTab.rows, rowIdx0);
+          if (activeWb.googleFileId) {
+            const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
+            pendingDriveTabsRef.current = nextPending;
+            setPendingDriveTabs(nextPending);
+          }
+          setDrivePushError("");
+          persistTabPatch(
+            (tab) => ({
+              ...tab,
+              columns: promoted.columns,
+              rows: promoted.rows,
+            }),
+            `Promoted Row ${rowIdx0 + 1} as column headers`
+          );
+          setSyncNotice(`Row ${rowIdx0 + 1} promoted to column headers ✓`);
+          setTimeout(() => setSyncNotice(""), 2600);
+        }}
+      />
+
+      {activeWb.googleFileId && (
+        <LookerLinkModal
+          open={lookerModalOpen}
+          onClose={() => setLookerModalOpen(false)}
+          fileName={activeWb.fileName}
+          googleFileId={activeWb.googleFileId}
+          initialUrl={activeWb.shareConfig?.lookerStudioUrl}
+          saving={savingLookerUrl}
+          onSaveUrl={async (nextUrl) => {
+            setSavingLookerUrl(true);
+            try {
+              const res = await fetch(`/api/workbooks/${activeWb.id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "update_looker_url",
+                  viaShareLink: shareWbId === activeWb.id,
+                  lookerStudioUrl: nextUrl,
+                }),
+              });
+              const d = await res.json().catch(() => null);
+              if (d?.workbook) {
+                setWorkbooks((prev) =>
+                  mergeWorkbookUpdate(
+                    prev,
+                    d.workbook,
+                    selectedTabByWbRef.current,
+                    getPendingTabIdSet()
+                  )
+                );
+              }
+              setLookerModalOpen(false);
+              setSyncNotice(
+                nextUrl
+                  ? "Saved Looker Studio link ✓"
+                  : "Reset Looker Studio link to auto-connect ✓"
+              );
+              setTimeout(() => setSyncNotice(""), 2600);
+            } finally {
+              setSavingLookerUrl(false);
+            }
+          }}
+        />
+      )}
 
       <ShareModal
         open={shareModalOpen}

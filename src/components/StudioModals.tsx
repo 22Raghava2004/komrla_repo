@@ -15,10 +15,13 @@ interface MergeNamesModalProps {
   initialColKey?: string;
   undoCount?: number;
   lastUndoSummary?: string;
-  isGoogleLinked?: boolean;
   onUndoLast?: () => void;
   onClose: () => void;
-  onApplyRows: (nextRows: SheetRow[], summary: string) => void;
+  onApplyRows: (
+    nextRows: SheetRow[],
+    summary: string,
+    extraSteps?: { prevRows: SheetRow[]; summary: string }[]
+  ) => void;
 }
 
 export function MergeNamesModal({
@@ -28,7 +31,6 @@ export function MergeNamesModal({
   initialColKey,
   undoCount = 0,
   lastUndoSummary,
-  isGoogleLinked = false,
   onUndoLast,
   onClose,
   onApplyRows,
@@ -48,15 +50,18 @@ export function MergeNamesModal({
   const [renameDraft, setRenameDraft] = useState("");
   const [notice, setNotice] = useState("");
   const wasOpenRef = useRef(false);
+  const prevInitColRef = useRef<string | undefined>(undefined);
 
   // Only initialize column & clear notices when modal opens or initialColKey explicitly changes
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
+      prevInitColRef.current = undefined;
       return;
     }
-    if (!wasOpenRef.current || initialColKey) {
+    if (!wasOpenRef.current || prevInitColRef.current !== initialColKey) {
       wasOpenRef.current = true;
+      prevInitColRef.current = initialColKey;
       setNotice("");
       setRenamingVal(null);
       setSearchQuery("");
@@ -130,9 +135,21 @@ export function MergeNamesModal({
       return;
     }
     const colLabel = columns.find((c) => c.key === colKey)?.label || colKey;
+    const extraSteps: { prevRows: SheetRow[]; summary: string }[] = [];
+    let curRows = rows;
+    for (const grp of res.groups) {
+      const variantSet = new Set(grp.variants);
+      const summary = `Auto-collided ${grp.variants.length} variant(s) → "${grp.target}" in ${colLabel}`;
+      extraSteps.push({ prevRows: curRows, summary });
+      curRows = curRows.map((r) => {
+        const v = String(r[colKey] ?? "").trim();
+        return variantSet.has(v) ? { ...r, [colKey]: grp.target } : r;
+      });
+    }
     onApplyRows(
-      res.rows,
-      `Auto-collided ${res.groups.length} group(s) (${res.mergedCount} rows) in ${colLabel}`
+      curRows,
+      `Auto-collided ${res.groups.length} group(s) (${res.mergedCount} rows) in ${colLabel}`,
+      extraSteps
     );
     setNotice(
       `Auto-collided ${res.groups.length} exact group(s) across ${res.mergedCount} rows ✓`
@@ -164,14 +181,7 @@ export function MergeNamesModal({
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
       <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl max-w-xl w-full p-4 space-y-3 shadow-xl text-xs max-h-[88vh] flex flex-col">
         <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
-          <div>
-            <h3 className="font-semibold text-sm">Merge Variants</h3>
-            <p className="text-[var(--muted-foreground)]">
-              {isGoogleLinked
-                ? "Changes apply in this website first (Google Drive stays untouched until you click Change in Google Sheets)."
-                : "Search or click item blocks to select & merge, drag onto another block, or click ✎ to rename."}
-            </p>
-          </div>
+          <h3 className="font-semibold text-sm">Merge Variants</h3>
           <div className="flex items-center gap-2 shrink-0">
             {undoCount > 0 && onUndoLast && (
               <button

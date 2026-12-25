@@ -1,4 +1,8 @@
-import type { StudioReportState, WorkbookDTO } from "@/types/sheet";
+import type {
+  MinimalGraphState,
+  StudioReportState,
+  WorkbookDTO,
+} from "@/types/sheet";
 
 /**
  * Ensures a workbook payload returned from sync or refresh keeps the user's
@@ -8,15 +12,18 @@ export function preserveWorkbookActiveTab(
   updated: WorkbookDTO,
   preferredTabId: string | null | undefined
 ): WorkbookDTO {
-  if (preferredTabId && updated.tabs.some((t) => t.id === preferredTabId)) {
+  const visibleTabs = updated.tabs.filter((t) => !t.styles?.pendingDelete);
+  const pool = visibleTabs.length > 0 ? visibleTabs : updated.tabs;
+
+  if (preferredTabId && pool.some((t) => t.id === preferredTabId)) {
     return updated.activeTabId === preferredTabId
       ? updated
       : { ...updated, activeTabId: preferredTabId };
   }
-  if (updated.activeTabId && updated.tabs.some((t) => t.id === updated.activeTabId)) {
+  if (updated.activeTabId && pool.some((t) => t.id === updated.activeTabId)) {
     return updated;
   }
-  const fallbackId = updated.tabs[0]?.id ?? null;
+  const fallbackId = pool[0]?.id ?? null;
   return updated.activeTabId === fallbackId
     ? updated
     : { ...updated, activeTabId: fallbackId };
@@ -50,7 +57,28 @@ export function preservePendingTabEdits(
 }
 
 /**
- * Checks whether a StudioReportState has any active cards, marked highlight, or dropped marked columns.
+ * Normalizes multi-graph state (supporting both legacy single `minimalGraph` and `minimalGraphs[]`).
+ */
+export function normalizeStudioGraphs(
+  report: StudioReportState | null | undefined
+): MinimalGraphState[] {
+  if (!report) return [];
+  const rawList = Array.isArray(report.minimalGraphs)
+    ? report.minimalGraphs
+    : report.minimalGraph?.open
+    ? [report.minimalGraph]
+    : [];
+  return rawList
+    .filter((g) => Boolean(g && g.open !== false))
+    .map((g, idx) => ({
+      ...g,
+      id: g.id || `graph_${idx + 1}`,
+      open: true,
+    }));
+}
+
+/**
+ * Checks whether a StudioReportState has any active cards, marked highlight, graphs, or marked columns.
  */
 export function hasStudioReportContent(
   report: StudioReportState | null | undefined
@@ -59,7 +87,10 @@ export function hasStudioReportContent(
   return Boolean(
     (report.dropCards && report.dropCards.length > 0) ||
       report.markedHighlight ||
-      (report.markedCols && report.markedCols.length > 0)
+      (report.markedCols && report.markedCols.length > 0) ||
+      report.minimalGraph?.open ||
+      (Array.isArray(report.minimalGraphs) &&
+        report.minimalGraphs.some((g) => g && g.open !== false))
   );
 }
 
