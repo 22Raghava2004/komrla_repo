@@ -495,9 +495,14 @@ export async function pushTabToGoogleSheet(params: {
     visCols.map((c) => c.label),
     ...params.rows.map((r) => visCols.map((c) => r[c.key] ?? "")),
   ];
+  const safeSheet = params.sheetName.replace(/'/g, "''");
+  await sheetsApi.spreadsheets.values.clear({
+    spreadsheetId: params.spreadsheetId,
+    range: `'${safeSheet}'`,
+  });
   await sheetsApi.spreadsheets.values.update({
     spreadsheetId: params.spreadsheetId,
-    range: `'${params.sheetName.replace(/'/g, "''")}'!A1`,
+    range: `'${safeSheet}'!A1`,
     valueInputOption: "USER_ENTERED",
     requestBody: { values },
   });

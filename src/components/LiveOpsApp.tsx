@@ -39,6 +39,12 @@ import {
 } from "@/components/LayoutModals";
 import { BuyStockModal, MergeNamesModal } from "@/components/StudioModals";
 import {
+  ColumnHeadingPopover,
+  DateCellCalendarPopover,
+  RowHeadingPopover,
+  type PopoverAnchor,
+} from "@/components/SheetGridMenus";
+import {
   createConfiguredDropCard,
   ReportStudio,
   type GraphAxisPickTarget,
@@ -150,6 +156,9 @@ export function LiveOpsApp() {
   const [pinnedGraphRow, setPinnedGraphRow] = useState<number | null>(null);
   const [editingCell, setEditingCell] = useState<{ rowIdx: number; colKey: string } | null>(null);
   const [cellDraft, setCellDraft] = useState<string>("");
+  const [dateCellAnchor, setDateCellAnchor] = useState<PopoverAnchor | null>(null);
+  const [colMenu, setColMenu] = useState<{ colKey: string; anchor: PopoverAnchor } | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ rowIdx: number; anchor: PopoverAnchor } | null>(null);
   const [selectedColKey, setSelectedColKey] = useState<string | null>(null);
   const [copiedColKey, setCopiedColKey] = useState<string | null>(null);
   const lastLocalEditRef = useRef<number>(0);
@@ -404,6 +413,9 @@ export function LiveOpsApp() {
     setCopiedColKey(null);
     setPinnedGraphRow(null);
     setEditingCell(null);
+    setDateCellAnchor(null);
+    setColMenu(null);
+    setRowMenu(null);
   }, [activeTab?.id, activeTab?.styles?.studioReport, activeWb?.googleFileId, flushTabReportSave]);
 
   // Auto-save Report Studio config to DB + Drive folder sidecar when user changes cards/marks
@@ -719,6 +731,7 @@ export function LiveOpsApp() {
   const commitCellEdit = useCallback(
     (rowIdx0: number, colKey: string, rawNext: string) => {
       setEditingCell(null);
+      setDateCellAnchor(null);
       if (!activeWb || !activeTab || !canEditWb) return;
       const col = activeTab.columns.find((c) => c.key === colKey);
       if (!col || col.virtual) return;
@@ -756,7 +769,10 @@ export function LiveOpsApp() {
       const nextRows = prevRows.map((row, idx) =>
         idx === rowIdx0 ? { ...row, [colKey]: parsedVal } : row
       );
-      const summary = `Edited Row ${rowIdx0 + 1} (${col.label})`;
+      const summary =
+        newStr === ""
+          ? `Deleted item in Row ${rowIdx0 + 1} (${col.label})`
+          : `Edited Row ${rowIdx0 + 1} (${col.label})`;
       pushUndoSteps(activeWb.id, [
         { kind: "rows", tabId: activeTab.id, prevRows, summary },
       ]);
@@ -773,32 +789,168 @@ export function LiveOpsApp() {
     [activeWb, activeTab, canEditWb, pushUndoSteps, persistTabPatch]
   );
 
-  const handleAddRow = useCallback(() => {
-    if (!activeWb || !activeTab || !canEditWb) return;
-    const prevRows = activeTab.rows;
-    const nonVirtual = activeTab.columns.filter((c) => !c.virtual);
-    const blankRow: SheetRow = Object.fromEntries(nonVirtual.map((c) => [c.key, ""]));
-    const nextRows = [...prevRows, blankRow];
-    const newRowIdx = prevRows.length;
-    const summary = `Added Row ${newRowIdx + 1}`;
-    pushUndoSteps(activeWb.id, [
-      { kind: "rows", tabId: activeTab.id, prevRows, summary },
-    ]);
-    if (activeWb.googleFileId) {
-      const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
-      pendingDriveTabsRef.current = nextPending;
-      setPendingDriveTabs(nextPending);
-    }
-    setDrivePushError("");
-    persistTabPatch((tab) => ({ ...tab, rows: nextRows }), summary);
-    setTimeout(() => {
-      rowVirtualizer.scrollToIndex(newRowIdx, { align: "end" });
-      if (nonVirtual[0]) {
-        setEditingCell({ rowIdx: newRowIdx, colKey: nonVirtual[0].key });
-        setCellDraft("");
+  const stageGridStructure = useCallback(
+    (nextColumns: ColumnDef[], nextRows: SheetRow[], summary: string) => {
+      if (!activeWb || !activeTab || !canEditWb) return;
+      pushUndoSteps(activeWb.id, [
+        {
+          kind: "layout",
+          tabId: activeTab.id,
+          prevColumns: activeTab.columns,
+          prevRows: activeTab.rows,
+          prevMode: activeTab.mode,
+          prevAnchorDateCol: activeTab.anchorDateCol,
+          prevOperations: activeTab.operations,
+          prevStyles: activeTab.styles,
+          summary,
+        },
+      ]);
+      if (activeWb.googleFileId) {
+        const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
+        pendingDriveTabsRef.current = nextPending;
+        setPendingDriveTabs(nextPending);
       }
-    }, 40);
-  }, [activeWb, activeTab, canEditWb, pushUndoSteps, persistTabPatch, rowVirtualizer]);
+      setDrivePushError("");
+      setSyncNotice(`${summary} (Undo or Change in Google Sheets)`);
+      setTimeout(() => setSyncNotice(""), 2600);
+      persistTabPatch(
+        (tab) => ({ ...tab, columns: nextColumns, rows: nextRows }),
+        summary
+      );
+    },
+    [activeWb, activeTab, canEditWb, pushUndoSteps, persistTabPatch]
+  );
+
+  const handleRenameColumn = useCallback(
+    (colKey: string, nextLabel: string) => {
+      if (!activeTab) return;
+      const clean = nextLabel.trim();
+      const target = activeTab.columns.find((c) => c.key === colKey);
+      setColMenu(null);
+      if (!clean || !target || target.label === clean) return;
+      const nextCols = activeTab.columns.map((c) =>
+        c.key === colKey ? { ...c, label: clean } : c
+      );
+      stageGridStructure(nextCols, activeTab.rows, `Renamed column "${target.label}" → "${clean}"`);
+    },
+    [activeTab, stageGridStructure]
+  );
+
+  const handleChangeColumnType = useCallback(
+    (colKey: string, nextType: ColumnDataType) => {
+      if (!activeTab) return;
+      const target = activeTab.columns.find((c) => c.key === colKey);
+      if (!target || target.type === nextType) return;
+      const nextCols = activeTab.columns.map((c) =>
+        c.key === colKey ? { ...c, type: nextType } : c
+      );
+      stageGridStructure(nextCols, activeTab.rows, `Changed "${target.label}" type to ${nextType}`);
+    },
+    [activeTab, stageGridStructure]
+  );
+
+  const handleInsertColumn = useCallback(
+    (colKey: string, offset: 0 | 1) => {
+      if (!activeTab) return;
+      const idx = activeTab.columns.findIndex((c) => c.key === colKey);
+      if (idx < 0) return;
+      const newKey = `col_${Date.now().toString(36)}`;
+      const newLabel = `Col ${activeTab.columns.filter((c) => !c.virtual).length + 1}`;
+      const newCol: ColumnDef = { key: newKey, label: newLabel, type: "char", width: 125 };
+      const nextCols = [...activeTab.columns];
+      nextCols.splice(idx + offset, 0, newCol);
+      const nextRows = activeTab.rows.map((r) => ({ ...r, [newKey]: "" }));
+      setColMenu(null);
+      stageGridStructure(nextCols, nextRows, `Inserted column "${newLabel}"`);
+    },
+    [activeTab, stageGridStructure]
+  );
+
+  const handleDeleteColumn = useCallback(
+    (colKey: string) => {
+      if (!activeTab) return;
+      const nonVirtual = activeTab.columns.filter((c) => !c.virtual);
+      if (nonVirtual.length <= 1) return;
+      const target = activeTab.columns.find((c) => c.key === colKey);
+      const nextCols = activeTab.columns.filter((c) => c.key !== colKey);
+      const nextRows = activeTab.rows.map((r) => {
+        const copy = { ...r };
+        delete copy[colKey];
+        return copy;
+      });
+      setColMenu(null);
+      stageGridStructure(nextCols, nextRows, `Deleted column "${target?.label || colKey}"`);
+    },
+    [activeTab, stageGridStructure]
+  );
+
+  const handleSaveRowName = useCallback(
+    (rowIdx0: number, nextName: string) => {
+      if (!activeWb || !activeTab || !canEditWb) return;
+      const clean = nextName.trim();
+      const prevRows = activeTab.rows;
+      if (String(prevRows[rowIdx0]?._rowName ?? "") === clean) {
+        setRowMenu(null);
+        return;
+      }
+      const nextRows = prevRows.map((r, i) =>
+        i === rowIdx0 ? { ...r, _rowName: clean } : r
+      );
+      const summary = clean ? `Named Row ${rowIdx0 + 1} "${clean}"` : `Cleared Row ${rowIdx0 + 1} name`;
+      setRowMenu(null);
+      pushUndoSteps(activeWb.id, [{ kind: "rows", tabId: activeTab.id, prevRows, summary }]);
+      if (activeWb.googleFileId) {
+        const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
+        pendingDriveTabsRef.current = nextPending;
+        setPendingDriveTabs(nextPending);
+      }
+      persistTabPatch((tab) => ({ ...tab, rows: nextRows }), summary);
+    },
+    [activeWb, activeTab, canEditWb, pushUndoSteps, persistTabPatch]
+  );
+
+  const handleInsertRowAt = useCallback(
+    (rowIdx0: number, offset: 0 | 1) => {
+      if (!activeWb || !activeTab || !canEditWb) return;
+      const prevRows = activeTab.rows;
+      const nonVirtual = activeTab.columns.filter((c) => !c.virtual);
+      const blankRow: SheetRow = Object.fromEntries(nonVirtual.map((c) => [c.key, ""]));
+      const nextRows = [...prevRows];
+      nextRows.splice(rowIdx0 + offset, 0, blankRow);
+      const pos1 = rowIdx0 + offset + 1;
+      const summary = `Inserted Row ${pos1}`;
+      setRowMenu(null);
+      pushUndoSteps(activeWb.id, [{ kind: "rows", tabId: activeTab.id, prevRows, summary }]);
+      if (activeWb.googleFileId) {
+        const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
+        pendingDriveTabsRef.current = nextPending;
+        setPendingDriveTabs(nextPending);
+      }
+      setDrivePushError("");
+      persistTabPatch((tab) => ({ ...tab, rows: nextRows }), summary);
+    },
+    [activeWb, activeTab, canEditWb, pushUndoSteps, persistTabPatch]
+  );
+
+  const handleDeleteRowAt = useCallback(
+    (rowIdx0: number) => {
+      if (!activeWb || !activeTab || !canEditWb) return;
+      const prevRows = activeTab.rows;
+      if (prevRows.length <= 1) return;
+      const nextRows = prevRows.filter((_, i) => i !== rowIdx0);
+      const summary = `Deleted Row ${rowIdx0 + 1}`;
+      setRowMenu(null);
+      pushUndoSteps(activeWb.id, [{ kind: "rows", tabId: activeTab.id, prevRows, summary }]);
+      if (activeWb.googleFileId) {
+        const nextPending = { ...pendingDriveTabsRef.current, [activeTab.id]: true };
+        pendingDriveTabsRef.current = nextPending;
+        setPendingDriveTabs(nextPending);
+      }
+      setDrivePushError("");
+      persistTabPatch((tab) => ({ ...tab, rows: nextRows }), summary);
+    },
+    [activeWb, activeTab, canEditWb, pushUndoSteps, persistTabPatch]
+  );
 
   const handleStageDeleteTab = useCallback(
     async (tabToDelete: SheetTabDTO) => {
@@ -1856,20 +2008,12 @@ export function LiveOpsApp() {
                 {activeWb.fileName} › {activeTab.name}
               </h2>
               <p className="text-xs text-[var(--muted-foreground)] truncate">
-                Drag headers to Report Studio{canEditWb ? " • Double-click any cell to edit in website first" : ""}
+                Drag headers to Report Studio{canEditWb ? " • Click any Heading or Row # for actions • Click any cell to edit" : ""}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 no-print">
               {canEditWb && (
                 <>
-                  <button
-                    type="button"
-                    onClick={handleAddRow}
-                    title="Add a new blank row in website first before pushing to Google Sheets"
-                    className="liquid-pill px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer hover:border-[var(--primary)]"
-                  >
-                    + Add Row
-                  </button>
                   <button
                     type="button"
                     onClick={() => setFixHeadersModalOpen(true)}
@@ -1997,7 +2141,7 @@ export function LiveOpsApp() {
                       <th
                         key={c.key}
                         draggable
-                        onClick={() => {
+                        onClick={(e) => {
                           if (pickingGraphAxis && minimalGraphs.length > 0) {
                             const { graphId, slot } = pickingGraphAxis;
                             const targetGraph = minimalGraphs.find(
@@ -2025,6 +2169,15 @@ export function LiveOpsApp() {
                             }
                           }
                           setSelectedColKey(c.key);
+                          if (canEditWb && !c.virtual) {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setRowMenu(null);
+                            setColMenu((cur) =>
+                              cur?.colKey === c.key
+                                ? null
+                                : { colKey: c.key, anchor: { left: rect.left, top: rect.bottom + 4 } }
+                            );
+                          }
                         }}
                         onDragStart={(e) => {
                           e.dataTransfer.setData("text/plain", c.key);
@@ -2133,15 +2286,30 @@ export function LiveOpsApp() {
                       } ${isJumpFlash ? "row-jump-flash" : ""}`}
                     >
                       <td
-                        onClick={() => jumpToRow(idx)}
+                        onClick={(e) => {
+                          if (canEditWb) {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setColMenu(null);
+                            setRowMenu((cur) =>
+                              cur?.rowIdx === idx
+                                ? null
+                                : { rowIdx: idx, anchor: { left: rect.left, top: rect.bottom + 4 } }
+                            );
+                          } else {
+                            jumpToRow(idx);
+                          }
+                        }}
                         title={
-                          isPinnedGraphRow
+                          canEditWb
+                            ? `Click Row ${idx + 1} for Name / Insert / Delete / Highlight`
+                            : isPinnedGraphRow
                             ? `Row ${idx + 1} highlighted — click to unhighlight`
                             : `Click to highlight Row ${idx + 1}`
                         }
-                        className="px-1.5 py-1.5 text-center font-mono text-[var(--muted-foreground)] border-r border-[var(--border)] bg-[var(--background)]/50 cursor-pointer hover:text-[var(--primary)]"
+                        className="px-1.5 py-1.5 text-center font-mono text-[var(--muted-foreground)] border-r border-[var(--border)] bg-[var(--background)]/50 cursor-pointer hover:text-[var(--primary)] truncate"
                       >
                         {idx + 1}
+                        {r._rowName ? `·${String(r._rowName).slice(0, 6)}` : ""}
                       </td>
                       {visibleCols.map((c) => {
                         const val = r[c.key] ?? "";
@@ -2152,8 +2320,16 @@ export function LiveOpsApp() {
                         return (
                           <td
                             key={c.key}
-                            onDoubleClick={() => {
-                              if (!canEditWb || c.virtual) return;
+                            onClick={(e) => {
+                              if (!canEditWb || c.virtual || isEditingThisCell) return;
+                              setColMenu(null);
+                              setRowMenu(null);
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              setDateCellAnchor(
+                                c.type === "date"
+                                  ? { left: rect.left, top: rect.bottom + 4 }
+                                  : null
+                              );
                               setEditingCell({ rowIdx: idx, colKey: c.key });
                               setCellDraft(
                                 c.type === "boolean" ? (val ? "true" : "false") : String(val)
@@ -2161,10 +2337,12 @@ export function LiveOpsApp() {
                             }}
                             title={
                               canEditWb && !c.virtual
-                                ? "Double-click to edit in website first"
+                                ? c.type === "date"
+                                  ? "Click to type date (e.g. 10/11/2023 or 2023-11-10) or pick from calendar"
+                                  : "Click to edit in website first"
                                 : undefined
                             }
-                            className={`px-2 py-1.5 border-r border-[var(--border)] truncate ${
+                            className={`group px-2 py-1.5 border-r border-[var(--border)] truncate ${
                               canEditWb && !c.virtual ? "cursor-text" : ""
                             } ${
                               critHitKind
@@ -2178,6 +2356,7 @@ export function LiveOpsApp() {
                               <input
                                 autoFocus
                                 value={cellDraft}
+                                placeholder={c.type === "date" ? "YYYY-MM-DD" : undefined}
                                 onChange={(e) => setCellDraft(e.target.value)}
                                 onBlur={() => commitCellEdit(idx, c.key, cellDraft)}
                                 onKeyDown={(e) => {
@@ -2187,17 +2366,31 @@ export function LiveOpsApp() {
                                   } else if (e.key === "Escape") {
                                     e.preventDefault();
                                     setEditingCell(null);
+                                    setDateCellAnchor(null);
                                   }
                                 }}
                                 className="w-full px-1 py-0.5 rounded border border-[var(--primary)] bg-[var(--card)] text-[var(--foreground)] text-xs focus:outline-none"
                               />
                             ) : (
-                              <>
-                                {critHitKind && <span className="mr-1">⚠</span>}
-                                <span>
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="truncate">
+                                  {critHitKind && <span className="mr-1">⚠</span>}
                                   {c.type === "boolean" ? (val ? "Yes" : "No") : String(val)}
                                 </span>
-                              </>
+                                {canEditWb && !c.virtual && String(val) !== "" && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      commitCellEdit(idx, c.key, "");
+                                    }}
+                                    title="Delete cell item"
+                                    className="opacity-0 group-hover:opacity-100 text-[10px] text-[var(--muted-foreground)] hover:text-[var(--error)] px-0.5 cursor-pointer shrink-0 no-print"
+                                  >
+                                    ✕
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </td>
                         );
@@ -2327,8 +2520,50 @@ export function LiveOpsApp() {
         )}
       </main>
 
-      {/* Modals */}
+      {/* Modals & Floating Grid Menus */}
       {sharedModals}
+
+      {colMenu && (() => {
+        const menuCol = visibleCols.find((c) => c.key === colMenu.colKey);
+        if (!menuCol) return null;
+        return (
+          <ColumnHeadingPopover
+            col={menuCol}
+            anchor={colMenu.anchor}
+            canDelete={visibleCols.length > 1}
+            onClose={() => setColMenu(null)}
+            onRename={(lbl) => handleRenameColumn(menuCol.key, lbl)}
+            onInsertLeft={() => handleInsertColumn(menuCol.key, 0)}
+            onInsertRight={() => handleInsertColumn(menuCol.key, 1)}
+            onDelete={() => handleDeleteColumn(menuCol.key)}
+            onChangeType={(t) => handleChangeColumnType(menuCol.key, t)}
+          />
+        );
+      })()}
+
+      {rowMenu && activeTab.rows[rowMenu.rowIdx] && (
+        <RowHeadingPopover
+          rowNum={rowMenu.rowIdx + 1}
+          rowName={String(activeTab.rows[rowMenu.rowIdx]?._rowName ?? "")}
+          isPinned={pinnedGraphRow === rowMenu.rowIdx}
+          canDelete={activeTab.rows.length > 1}
+          anchor={rowMenu.anchor}
+          onClose={() => setRowMenu(null)}
+          onSaveName={(name) => handleSaveRowName(rowMenu.rowIdx, name)}
+          onInsertAbove={() => handleInsertRowAt(rowMenu.rowIdx, 0)}
+          onInsertBelow={() => handleInsertRowAt(rowMenu.rowIdx, 1)}
+          onDelete={() => handleDeleteRowAt(rowMenu.rowIdx)}
+          onToggleHighlight={() => jumpToRow(rowMenu.rowIdx)}
+        />
+      )}
+
+      {editingCell && dateCellAnchor && (
+        <DateCellCalendarPopover
+          value={cellDraft}
+          anchor={dateCellAnchor}
+          onPickDate={(iso) => commitCellEdit(editingCell.rowIdx, editingCell.colKey, iso)}
+        />
+      )}
 
       <MergeNamesModal
         open={mergeModalOpen}
