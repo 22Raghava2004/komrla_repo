@@ -56,6 +56,13 @@ body {
   color: var(--foreground);
 }
 
+input,
+textarea,
+select,
+[contenteditable] {
+  caret-color: var(--foreground);
+}
+
 .font-mono {
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;

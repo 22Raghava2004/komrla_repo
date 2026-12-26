@@ -161,6 +161,8 @@ export function LiveOpsApp() {
   const [rowMenu, setRowMenu] = useState<{ rowIdx: number; anchor: PopoverAnchor } | null>(null);
   const [selectedColKey, setSelectedColKey] = useState<string | null>(null);
   const [copiedColKey, setCopiedColKey] = useState<string | null>(null);
+  const [selectedCell, setSelectedCell] = useState<{ rowIdx: number; colKey: string } | null>(null);
+  const [copiedCellText, setCopiedCellText] = useState<string | null>(null);
   const lastLocalEditRef = useRef<number>(0);
   const selectedTabByWbRef = useRef<Record<string, string>>({});
   const loadedReportSnapshotRef = useRef<{ tabId: string; json: string }>({
@@ -176,6 +178,7 @@ export function LiveOpsApp() {
   const reportSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabPatchSeqRef = useRef<number>(0);
   const [undoByWb, setUndoByWb] = useState<Record<string, StepUndoEntry[]>>({});
+  const [redoByWb, setRedoByWb] = useState<Record<string, StepUndoEntry[]>>({});
   const [pendingDriveTabs, setPendingDriveTabs] = useState<Record<string, boolean>>({});
   const pendingDriveTabsRef = useRef<Record<string, boolean>>({});
   const [pushingToDrive, setPushingToDrive] = useState(false);
@@ -487,35 +490,60 @@ export function LiveOpsApp() {
     flushTabReportSave,
   ]);
 
-  // Ctrl+C on selected column header -> Ctrl+V to drop into Report Studio
+  // Global sheet shortcuts: Ctrl+Z (Undo), Ctrl+Y / Ctrl+Shift+Z (Redo), Ctrl+X / Ctrl+C / Ctrl+V
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (document.activeElement as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (!(e.ctrlKey || e.metaKey) || !activeTab) return;
       const key = e.key.toLowerCase();
-      if (key === "c" && selectedColKey) {
-        const col = activeTab.columns.find((c) => c.key === selectedColKey);
-        if (col) {
-          setCopiedColKey(col.key);
-          setSyncNotice(`Copied "${col.label}" — Ctrl+V for Studio`);
-          setTimeout(() => setSyncNotice(""), 2200);
+      if (key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        handleUndoLastStep();
+      } else if (key === "y" || (key === "z" && e.shiftKey)) {
+        e.preventDefault();
+        handleRedoLastStep();
+      } else if (key === "x" && selectedCell && canEditWb) {
+        e.preventDefault();
+        const rawVal = String(activeTab.rows[selectedCell.rowIdx]?.[selectedCell.colKey] ?? "");
+        setCopiedCellText(rawVal);
+        navigator.clipboard?.writeText(rawVal).catch(() => null);
+        commitCellEdit(selectedCell.rowIdx, selectedCell.colKey, "");
+      } else if (key === "c") {
+        if (selectedCell) {
+          const rawVal = String(activeTab.rows[selectedCell.rowIdx]?.[selectedCell.colKey] ?? "");
+          setCopiedCellText(rawVal);
+          navigator.clipboard?.writeText(rawVal).catch(() => null);
+          setSyncNotice("Copied cell value (Ctrl+V to paste)");
+          setTimeout(() => setSyncNotice(""), 2000);
+        } else if (selectedColKey) {
+          const col = activeTab.columns.find((c) => c.key === selectedColKey);
+          if (col) {
+            setCopiedColKey(col.key);
+            setSyncNotice(`Copied "${col.label}" — Ctrl+V for Studio`);
+            setTimeout(() => setSyncNotice(""), 2200);
+          }
         }
-      } else if (key === "v" && copiedColKey) {
-        const col = activeTab.columns.find((c) => c.key === copiedColKey);
-        if (col) {
+      } else if (key === "v") {
+        if (selectedCell && canEditWb && copiedCellText !== null) {
           e.preventDefault();
-          setReportOpen(true);
-          setDropCards((prev) => [
-            ...prev,
-            createConfiguredDropCard(col, activeTab.columns, activeTab.rows),
-          ]);
+          commitCellEdit(selectedCell.rowIdx, selectedCell.colKey, copiedCellText);
+        } else if (copiedColKey) {
+          const col = activeTab.columns.find((c) => c.key === copiedColKey);
+          if (col) {
+            e.preventDefault();
+            setReportOpen(true);
+            setDropCards((prev) => [
+              ...prev,
+              createConfiguredDropCard(col, activeTab.columns, activeTab.rows),
+            ]);
+          }
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeTab, selectedColKey, copiedColKey]);
+  });
 
   // Auto-sync live Google Sheet data silently when active workbook is linked to Drive
   const syncLinkedSheet = useCallback(
@@ -726,6 +754,7 @@ export function LiveOpsApp() {
       ...prev,
       [wbId]: [...(prev[wbId] || []), ...entries].slice(-30),
     }));
+    setRedoByWb((prev) => (prev[wbId]?.length ? { ...prev, [wbId]: [] } : prev));
   }, []);
 
   const commitCellEdit = useCallback(
@@ -1107,6 +1136,32 @@ export function LiveOpsApp() {
       setPendingDriveTabs(nextPending);
     }
 
+    const curTabForRedo = activeWb.tabs.find((t) => t.id === last.tabId);
+    if (curTabForRedo) {
+      const redoEntry: StepUndoEntry | null =
+        last.kind === "rows"
+          ? { kind: "rows", tabId: last.tabId, prevRows: curTabForRedo.rows, summary: last.summary }
+          : last.kind === "layout"
+          ? {
+              kind: "layout",
+              tabId: last.tabId,
+              prevColumns: curTabForRedo.columns,
+              prevRows: curTabForRedo.rows,
+              prevMode: curTabForRedo.mode,
+              prevAnchorDateCol: curTabForRedo.anchorDateCol,
+              prevOperations: curTabForRedo.operations,
+              prevStyles: curTabForRedo.styles,
+              summary: last.summary,
+            }
+          : null;
+      if (redoEntry) {
+        setRedoByWb((prev) => ({
+          ...prev,
+          [activeWb.id]: [...(prev[activeWb.id] || []), redoEntry].slice(-30),
+        }));
+      }
+    }
+
     if (last.kind === "rows") {
       await persistTabPatch(
         (tab) => ({ ...tab, rows: last.prevRows }),
@@ -1136,6 +1191,67 @@ export function LiveOpsApp() {
     }
   }, [activeWb, activeTab?.id, undoByWb, canEditWb, shareWbId, persistTabPatch, getPendingTabIdSet]);
 
+  const handleRedoLastStep = useCallback(async () => {
+    if (!activeWb) return;
+    const stack = redoByWb[activeWb.id] || [];
+    if (stack.length === 0) return;
+    const nextEntry = stack[stack.length - 1];
+    setRedoByWb((prev) => ({ ...prev, [activeWb.id]: stack.slice(0, -1) }));
+    const curTab = activeWb.tabs.find((t) => t.id === nextEntry.tabId);
+    if (curTab) {
+      const undoEntry: StepUndoEntry | null =
+        nextEntry.kind === "rows"
+          ? { kind: "rows", tabId: nextEntry.tabId, prevRows: curTab.rows, summary: nextEntry.summary }
+          : nextEntry.kind === "layout"
+          ? {
+              kind: "layout",
+              tabId: nextEntry.tabId,
+              prevColumns: curTab.columns,
+              prevRows: curTab.rows,
+              prevMode: curTab.mode,
+              prevAnchorDateCol: curTab.anchorDateCol,
+              prevOperations: curTab.operations,
+              prevStyles: curTab.styles,
+              summary: nextEntry.summary,
+            }
+          : null;
+      if (undoEntry) {
+        setUndoByWb((prev) => ({
+          ...prev,
+          [activeWb.id]: [...(prev[activeWb.id] || []), undoEntry].slice(-30),
+        }));
+      }
+    }
+    if (activeWb.googleFileId) {
+      const nextPending = { ...pendingDriveTabsRef.current, [nextEntry.tabId]: true };
+      pendingDriveTabsRef.current = nextPending;
+      setPendingDriveTabs(nextPending);
+    }
+    setSyncNotice(`Redid: ${nextEntry.summary}`);
+    setTimeout(() => setSyncNotice(""), 2400);
+    if (nextEntry.kind === "rows") {
+      await persistTabPatch(
+        (tab) => ({ ...tab, rows: nextEntry.prevRows }),
+        `Redid: ${nextEntry.summary}`,
+        nextEntry.tabId
+      );
+    } else if (nextEntry.kind === "layout") {
+      await persistTabPatch(
+        (tab) => ({
+          ...tab,
+          columns: nextEntry.prevColumns,
+          rows: nextEntry.prevRows,
+          mode: nextEntry.prevMode,
+          anchorDateCol: nextEntry.prevAnchorDateCol,
+          operations: nextEntry.prevOperations,
+          styles: nextEntry.prevStyles,
+        }),
+        `Redid: ${nextEntry.summary}`,
+        nextEntry.tabId
+      );
+    }
+  }, [activeWb, redoByWb, persistTabPatch]);
+
   const handlePushTabToGoogleSheets = useCallback(async () => {
     if (!activeWb || !activeTab) return;
     if (!activeWb.googleFileId && !hasPendingDeletes) return;
@@ -1163,6 +1279,7 @@ export function LiveOpsApp() {
       pendingDriveTabsRef.current = nextPending;
       setPendingDriveTabs(nextPending);
       setUndoByWb((prev) => ({ ...prev, [activeWb.id]: [] }));
+      setRedoByWb((prev) => ({ ...prev, [activeWb.id]: [] }));
       if (d?.workbook) {
         setWorkbooks((prev) =>
           mergeWorkbookUpdate(
@@ -1774,12 +1891,23 @@ export function LiveOpsApp() {
               {(undoByWb[activeWb.id]?.length ?? 0) > 0 && (
                 <button
                   onClick={handleUndoLastStep}
-                  title={`Undo 1 step: ${
+                  title={`Undo 1 step (Ctrl+Z): ${
                     undoByWb[activeWb.id][undoByWb[activeWb.id].length - 1]?.summary
                   }`}
                   className="liquid-pill px-3 py-1.5 rounded-full font-semibold text-[var(--warn)] cursor-pointer hover:scale-[1.02] transition"
                 >
                   ↺ Undo ({undoByWb[activeWb.id].length})
+                </button>
+              )}
+              {(redoByWb[activeWb.id]?.length ?? 0) > 0 && (
+                <button
+                  onClick={handleRedoLastStep}
+                  title={`Redo 1 step (Ctrl+Y): ${
+                    redoByWb[activeWb.id][redoByWb[activeWb.id].length - 1]?.summary
+                  }`}
+                  className="liquid-pill px-3 py-1.5 rounded-full font-semibold text-[var(--primary)] cursor-pointer hover:scale-[1.02] transition"
+                >
+                  ↷ Redo ({redoByWb[activeWb.id].length})
                 </button>
               )}
 
@@ -2330,6 +2458,7 @@ export function LiveOpsApp() {
                                   ? { left: rect.left, top: rect.bottom + 4 }
                                   : null
                               );
+                              setSelectedCell({ rowIdx: idx, colKey: c.key });
                               setEditingCell({ rowIdx: idx, colKey: c.key });
                               setCellDraft(
                                 c.type === "boolean" ? (val ? "true" : "false") : String(val)
