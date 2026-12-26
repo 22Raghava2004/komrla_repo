@@ -1891,35 +1891,40 @@ export function LiveOpsApp() {
               {(undoByWb[activeWb.id]?.length ?? 0) > 0 && (
                 <button
                   onClick={handleUndoLastStep}
-                  title={`Undo 1 step (Ctrl+Z): ${
+                  title={`Undo (Ctrl+Z): ${
                     undoByWb[activeWb.id][undoByWb[activeWb.id].length - 1]?.summary
                   }`}
-                  className="liquid-pill px-3 py-1.5 rounded-full font-semibold text-[var(--warn)] cursor-pointer hover:scale-[1.02] transition"
+                  className="liquid-pill w-8 h-8 rounded-full font-bold text-sm text-[var(--warn)] inline-flex items-center justify-center cursor-pointer hover:scale-[1.04] transition"
                 >
-                  ↺ Undo ({undoByWb[activeWb.id].length})
+                  ↺
                 </button>
               )}
               {(redoByWb[activeWb.id]?.length ?? 0) > 0 && (
                 <button
                   onClick={handleRedoLastStep}
-                  title={`Redo 1 step (Ctrl+Y): ${
+                  title={`Redo (Ctrl+Y): ${
                     redoByWb[activeWb.id][redoByWb[activeWb.id].length - 1]?.summary
                   }`}
-                  className="liquid-pill px-3 py-1.5 rounded-full font-semibold text-[var(--primary)] cursor-pointer hover:scale-[1.02] transition"
+                  className="liquid-pill w-8 h-8 rounded-full font-bold text-sm text-[var(--primary)] inline-flex items-center justify-center cursor-pointer hover:scale-[1.04] transition"
                 >
-                  ↷ Redo ({redoByWb[activeWb.id].length})
+                  ↷
                 </button>
               )}
 
               {(activeWb.googleFileId && (pendingDriveTabs[activeTab.id] || hasPendingDeletes)) ||
               (!activeWb.googleFileId && hasPendingDeletes) ? (
                 <>
-                  <span className="liquid-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--warn)] inline-flex items-center gap-1.5">
+                  <span
+                    title={
+                      activeWb.googleFileId
+                        ? "Edited in website only — click Change in Google Sheets to sync"
+                        : "Tab delete pending"
+                    }
+                    className="liquid-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--warn)] inline-flex items-center gap-1.5"
+                  >
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--warn)]" />
                     <span>
-                      {activeWb.googleFileId
-                        ? "Website Only (Not in Sheets)"
-                        : "Tab Delete Pending"}
+                      {activeWb.googleFileId ? "Unsynced" : "Pending"}
                     </span>
                   </span>
                   {canEditWb && (
@@ -2595,12 +2600,21 @@ export function LiveOpsApp() {
         {/* Splitter */}
         {sheetOpen && reportOpen && (
           <div
-            onMouseDown={() => {
+            onMouseDown={(downEv) => {
+              downEv.preventDefault();
+              window.getSelection()?.removeAllRanges();
+              const prevSelect = document.body.style.userSelect;
+              const prevCursor = document.body.style.cursor;
+              document.body.style.userSelect = "none";
+              document.body.style.cursor = "col-resize";
               const onMove = (e: MouseEvent) => {
+                e.preventDefault();
                 const w = window.innerWidth;
                 setSplitPct(Math.max(25, Math.min(72, Math.round((e.clientX / w) * 100))));
               };
               const onUp = () => {
+                document.body.style.userSelect = prevSelect;
+                document.body.style.cursor = prevCursor;
                 window.removeEventListener("mousemove", onMove);
                 window.removeEventListener("mouseup", onUp);
               };
@@ -2608,7 +2622,7 @@ export function LiveOpsApp() {
               window.addEventListener("mouseup", onUp);
             }}
             id="split-resizer"
-            className="hidden md:flex w-1.5 cursor-col-resize items-center justify-center rounded hover:bg-[var(--primary)]/30 no-print"
+            className="hidden md:flex w-2 cursor-col-resize items-center justify-center rounded hover:bg-[var(--primary)]/30 select-none no-print"
           >
             <div className="w-0.5 h-10 bg-[var(--border)] rounded" />
           </div>

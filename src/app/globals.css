@@ -66,6 +66,13 @@ body {
   color: #0b1220;
 }
 
+.theme-day input[type="text"],
+.theme-day input:not([type]),
+.theme-day textarea,
+.theme-day .cursor-text {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='15' viewBox='0 0 11 15'%3E%3Cpath d='M3 1.5h5M3 13.5h5M5.5 1.5v12' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M3 1.5h5M3 13.5h5M5.5 1.5v12' stroke='%230b1220' stroke-width='1.2' stroke-linecap='round'/%3E%3C/svg%3E") 5 7, text !important;
+}
+
 .theme-night input,
 .theme-night textarea,
 .theme-night select,
